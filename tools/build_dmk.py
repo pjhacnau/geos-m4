@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Create a bootable DMK whose SYS0/SYS is the GEOS CMD image.
+
+The LS-DOS boot track (BOOT/SYS) is kept intact. LBOOT loads SYS0/SYS from
+its first four extents and jumps to the CMD transfer address, so replacing
+that file hands control to the GEOS bootstrap. The GAT and directory entry
+are updated to match; DMK sector CRCs are recomputed.
+"""
+
+import argparse
+from pathlib import Path
+
+from dmk import Dmk
+
+GRANULE_SECTORS = 6
+GRANULES_PER_CYL = 6
+SECTORS_PER_CYL = 36
+SYS0_DEC_SECTOR = 4  # directory sector holding DEC 2 (SYS0/SYS), record 0
+MAX_EXTENTS = 4
+
+
+def granule_free(gat, g):
+    cyl, bit = divmod(g, GRANULES_PER_CYL)
+    return not (gat[cyl] >> bit) & 1 and not (gat[0x60 + cyl] >> bit) & 1
+
+
+def set_granule(gat, g, used):
+    cyl, bit = divmod(g, GRANULES_PER_CYL)
+    gat[cyl] = (gat[cyl] | (1 << bit)) if used else (gat[cyl] & ~(1 << bit) & 0xFF)
+
+
+def strip_system_files(dmk):
+    """Remove every LS-DOS file except BOOT/SYS, DIR/SYS and SYS0/SYS.
+
+    The stock template is a full LS-DOS system disk that fills cylinders 1-43.
+    GEOS owns the rest of the disk, so the other directory entries and hash
+    bytes are cleared and the GAT is rebuilt from the three remaining files.
+    """
+    dir_cyl = dmk.lread(0, 0)[2]
+    hit = bytearray(dmk.lread(dir_cyl, 1))
+    keep = {(2, 0), (3, 0), (4, 0)}  # (directory sector, record row): DEC 0-2
+    for sector in range(2, 34):
+        block = bytearray(dmk.lread(dir_cyl, sector))
+        for row in range(8):
+            if (sector, row) in keep:
+                continue
+            block[row * 32:(row + 1) * 32] = bytes(32)
+            hit[((row << 5) | (sector - 2)) & 0xFF] = 0
+        dmk.lwrite(dir_cyl, sector, bytes(block))
+    dmk.lwrite(dir_cyl, 1, bytes(hit))
+
+    gat = bytearray(dmk.lread(dir_cyl, 0))
+    for cyl in range(dmk.cylinders):
+        gat[cyl] = 0xC0
+    for sector in (2, 3):
+        entry = dmk.lread(dir_cyl, sector)[0:32]
+        for i in range(4):
+            lo, hi = entry[22 + 2 * i:24 + 2 * i]
+            if (lo, hi) != (0xFF, 0xFF):
+                first = lo * GRANULES_PER_CYL + (hi >> 5)
+                for g in range(first, first + (hi & 0x1F) + 1):
+                    set_granule(gat, g, True)
+    dmk.lwrite(dir_cyl, 0, bytes(gat))
+
+
+def install_sys0(dmk, payload):
+    """Replace SYS0/SYS with the GEOS CMD payload, which LBOOT loads."""
+    dir_cyl = dmk.lread(0, 0)[2]
+    gat = bytearray(dmk.lread(dir_cyl, 0))
+    entry_sector = bytearray(dmk.lread(dir_cyl, SYS0_DEC_SECTOR))
+    entry = entry_sector[0:32]
+    if entry[5:16] != b"SYS0    SYS" or not entry[0] & 0x10:
+        raise SystemExit("directory entry DEC 2 is not SYS0/SYS")
+
+    for i in range(4):
+        lo, hi = entry[22 + 2 * i:24 + 2 * i]
+        if (lo, hi) == (0xFF, 0xFF):
+            continue
+        first = lo * GRANULES_PER_CYL + (hi >> 5)
+        for g in range(first, first + (hi & 0x1F) + 1):
+            set_granule(gat, g, False)
+
+    sectors = -(-len(payload) // 256)
+    granules = -(-sectors // GRANULE_SECTORS)
+    total = dmk.cylinders * GRANULES_PER_CYL
+    extents = []
+    g = 0
+    need = granules
+    # The GEOS directory cylinder must stay free for the GEOS volume.
+    geos_cyl = range((GEOS_DIR_TRACK - 1) * GRANULES_PER_CYL, GEOS_DIR_TRACK * GRANULES_PER_CYL)
+    usable = lambda x: granule_free(gat, x) and x not in geos_cyl
+    while need and g < total:
+        if not usable(g):
+            g += 1
+            continue
+        run = 0
+        while run < min(need, 32) and g + run < total and usable(g + run):
+            run += 1
+        extents.append((g, run))
+        need -= run
+        g += run
+    if need:
+        raise SystemExit("not enough free granules for SYS0/SYS")
+    if len(extents) > MAX_EXTENTS:
+        raise SystemExit("SYS0/SYS needs more than four extents")
+
+    padded = payload + bytes(sectors * 256 - len(payload))
+    n = 0
+    encoded = bytearray(b"\xff" * 8)
+    for i, (first, run) in enumerate(extents):
+        cyl, gran = divmod(first, GRANULES_PER_CYL)
+        encoded[2 * i] = cyl
+        encoded[2 * i + 1] = (gran << 5) | (run - 1)
+        cyl, sec = cyl, gran * GRANULE_SECTORS
+        for _ in range(run * GRANULE_SECTORS):
+            if n < sectors:
+                dmk.lwrite(cyl, sec, padded[n * 256:(n + 1) * 256])
+                n += 1
+            sec += 1
+            if sec == SECTORS_PER_CYL:
+                cyl, sec = cyl + 1, 0
+        for g2 in range(first, first + run):
+            set_granule(gat, g2, True)
+
+    entry[22:30] = encoded
+    entry[3] = len(payload) & 0xFF
+    entry[20:22] = sectors.to_bytes(2, "little")
+    entry_sector[0:32] = entry
+    dmk.lwrite(dir_cyl, SYS0_DEC_SECTOR, bytes(entry_sector))
+    dmk.lwrite(dir_cyl, 0, bytes(gat))
+    return extents
+
+GEOS_DIR_TRACK = 2
+GEOS_SIGNATURE = b"GEOS format V1.0"
+GEOS_RESERVED_META = 4  # header, two BAM blocks, first (empty) directory block
+
+
+def create_geos_volume(dmk, name=b"GEOSM4"):
+    """Write the GEOS header, BAM and empty directory on logical track 2.
+
+    A GEOS block is free only if its LS-DOS granule is free in the GAT, so
+    boot files, system files and the LS-DOS directory cylinder are reserved
+    automatically; GEOS logical track 1 and the metadata blocks are reserved
+    explicitly. Free granules are then claimed in the GAT so LS-DOS cannot
+    overwrite the GEOS volume.
+    """
+    dir_cyl = dmk.lread(0, 0)[2]
+    gat = bytearray(dmk.lread(dir_cyl, 0))
+    tracks = dmk.cylinders
+    bam = [[0] * SECTORS_PER_CYL for _ in range(tracks)]
+    for cyl in range(1, tracks):
+        for sec in range(SECTORS_PER_CYL):
+            bam[cyl][sec] = int(granule_free(gat, cyl * GRANULES_PER_CYL + sec // GRANULE_SECTORS))
+    for sec in range(GEOS_RESERVED_META):
+        if not bam[GEOS_DIR_TRACK - 1][sec]:
+            raise SystemExit("GEOS track 2 metadata blocks are not free in the LS-DOS GAT")
+        bam[GEOS_DIR_TRACK - 1][sec] = 0
+    if not bam[GEOS_DIR_TRACK - 1][SECTORS_PER_CYL - 1]:
+        raise SystemExit("GEOS track 2 sector 35 (self-test block) is not free")
+
+    header = bytearray(256)
+    header[0:2] = bytes([GEOS_DIR_TRACK, 3])
+    header[2] = 0x41
+    header[4:7] = bytes([tracks, SECTORS_PER_CYL, GEOS_DIR_TRACK])
+    header[8:12] = bytes([GEOS_DIR_TRACK, 1, GEOS_DIR_TRACK, 2])
+    header[0x90:0xA0] = name.ljust(16, b"\xa0")
+    header[0xAD:0xAD + len(GEOS_SIGNATURE)] = GEOS_SIGNATURE
+
+    bam_blocks = [bytearray(256), bytearray(256)]
+    for t in range(1, tracks + 1):
+        block, index = divmod(t - 1, 40)
+        for sec in range(SECTORS_PER_CYL):
+            if bam[t - 1][sec]:
+                bam_blocks[block][index * 5 + sec // 8] |= 1 << (sec % 8)
+    directory = bytearray(256)
+    directory[0:2] = bytes([0, 0xFF])
+
+    cyl = GEOS_DIR_TRACK - 1
+    for sec, block in enumerate((header, *bam_blocks, directory)):
+        dmk.lwrite(cyl, sec, bytes(block))
+
+    for g in range(tracks * GRANULES_PER_CYL):
+        if granule_free(gat, g):
+            set_granule(gat, g, True)
+    dmk.lwrite(dir_cyl, 0, bytes(gat))
+    return sum(map(sum, bam))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--boot-image", required=True, type=Path)
+    parser.add_argument("--kernel", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+
+    try:
+        dmk = Dmk(args.boot_image.read_bytes())
+    except ValueError as exc:
+        raise SystemExit(f"bad boot image: {exc}")
+    kernel = args.kernel.read_bytes()
+    strip_system_files(dmk)
+    extents = install_sys0(dmk, kernel)
+    free_blocks = create_geos_volume(dmk)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_bytes(bytes(dmk.image))
+    print(
+        f"wrote {args.output} ({len(dmk.image)} bytes); SYS0/SYS is the "
+        f"{len(kernel)}-byte GEOS CMD in extents {extents}; "
+        f"GEOS volume has {free_blocks} free blocks"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
