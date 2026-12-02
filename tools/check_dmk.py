@@ -10,8 +10,7 @@ import sys
 from pathlib import Path
 
 from dmk import Dmk, crc16
-
-FORBIDDEN = [(0x0200, 0x12FF), (0x4300, 0x43FF)]
+from set_cmd_start import check_load_range
 
 
 def check_geos_volume(dmk, dir_cyl, gat):
@@ -68,8 +67,7 @@ def main() -> int:
         if rtype == 1:
             n = (length or 256) if length > 2 else 256 + length
             addr = int.from_bytes(data[pos:pos + 2], "little")
-            for lo, hi in FORBIDDEN:
-                assert addr + n - 3 < lo or addr > hi, f"load ${addr:04X} hits ${lo:04X}-${hi:04X}"
+            check_load_range(addr, n - 2)
             assert bytes(data[pos + 2:pos + n]) == cmd[pos - 2 + 4:pos - 2 + 2 + n], "payload mismatch"
             pos += n
         elif rtype == 2:

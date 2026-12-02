@@ -8,16 +8,17 @@ KERNEL_CMD := $(BUILD)/geos-m4.cmd
 DMK        := $(BUILD)/geos-m4.dmk
 BOOT_IMAGE ?= ../TRS80_LSDOS631L/LSDOS631L/L631BOOT.dsk
 
-.PHONY: all clean check selftest
+.PHONY: all clean check selftest banktest diskopentest
+.DELETE_ON_ERROR:
 
 all: $(KERNEL_CMD) $(DMK)
 
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(KERNEL_CMD): $(SRC)/kernel/geos_m4.asm $(SRC)/include/platform.inc $(SRC)/include/geos.inc $(SRC)/kernel/disk.asm $(SRC)/kernel/interrupt.asm $(SRC)/kernel/keyboard.asm $(SRC)/kernel/graphics.asm $(SRC)/kernel/mouse.asm $(SRC)/kernel/text.asm $(SRC)/kernel/screen.asm $(SRC)/kernel/bitmap.asm $(SRC)/kernel/sprites.asm $(SRC)/kernel/font.inc $(SRC)/kernel/cursor.inc $(SRC)/kernel/patterns.inc $(SRC)/kernel/gfxscene.inc | $(BUILD)
+$(KERNEL_CMD): $(SRC)/kernel/geos_m4.asm $(SRC)/include/platform.inc $(SRC)/include/geos.inc $(SRC)/kernel/disk.asm $(SRC)/kernel/filesystem.asm $(SRC)/kernel/bank.asm $(SRC)/kernel/common.asm $(SRC)/kernel/interrupt.asm $(SRC)/kernel/keyboard.asm $(SRC)/kernel/graphics.asm $(SRC)/kernel/mouse.asm $(SRC)/kernel/text.asm $(SRC)/kernel/screen.asm $(SRC)/kernel/bitmap.asm $(SRC)/kernel/sprites.asm $(SRC)/kernel/font.inc $(SRC)/kernel/cursor.inc $(SRC)/kernel/patterns.inc $(SRC)/kernel/gfxscene.inc $(TOOLS)/set_cmd_start.py | $(BUILD)
 	$(AS) -z -I $(SRC)/include -I $(SRC)/kernel $(ASFLAGS) --oo cmd,lst -o $@ -o $(BUILD)/geos-m4.lst $<
-	$(PYTHON) $(TOOLS)/set_cmd_start.py $@ 0x1300
+	$(PYTHON) $(TOOLS)/set_cmd_start.py $@ 0xB000
 
 $(SRC)/kernel/font.inc: $(TOOLS)/gen_font.py
 	$(PYTHON) $(TOOLS)/gen_font.py $@
@@ -33,8 +34,10 @@ $(DMK): $(KERNEL_CMD) $(BOOT_IMAGE) $(TOOLS)/build_dmk.py | $(BUILD)
 		--kernel $(KERNEL_CMD) --output $@
 
 check: $(KERNEL_CMD) $(DMK)
+	$(PYTHON) $(TOOLS)/test_boot_ranges.py
 	$(PYTHON) $(TOOLS)/inspect_cmd.py $(KERNEL_CMD)
 	$(PYTHON) $(TOOLS)/check_dmk.py $(DMK) $(KERNEL_CMD)
+	$(PYTHON) $(TOOLS)/check_geos_fs.py $(DMK)
 
 clean:
 	rm -rf $(BUILD)
@@ -45,3 +48,13 @@ selftest:
 	$(MAKE) clean
 	$(MAKE) ASFLAGS="-DDISK_SELFTEST -DINT_SELFTEST -DKBD_SELFTEST -DGFX_SELFTEST -DMSE_SELFTEST"
 	$(PYTHON) $(TOOLS)/run_selftest.py $(DMK)
+
+# Boot the BANK_SELFTEST + APP_AREA_TEST build in xtrs: bank probing, RAM
+# services, and that the kernel leaves the application area untouched.
+banktest:
+	$(MAKE) clean
+	$(MAKE) ASFLAGS="-DBANK_SELFTEST -DAPP_AREA_TEST"
+	$(PYTHON) $(TOOLS)/run_bank_selftest.py $(DMK)
+
+diskopentest: all
+	$(PYTHON) $(TOOLS)/run_disk_open_test.py $(DMK)

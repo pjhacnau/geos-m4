@@ -48,13 +48,31 @@ DISK_BAM1          EQU 08700H
 DISK_BAM2          EQU 08800H
 SELFTEST_IN        EQU 08900H
 SELFTEST_OUT       EQU 08A00H
+FS_BLOCK           EQU 08C00H
+FS_HEADER          EQU 08D00H
+FS_ENTRY           EQU 08E00H
+FS_CHAIN           EQU 08F00H
+FS_DIR_TRACK       EQU 2
+FS_DIR_FIRST       EQU 3
+FS_ENTRY_SIZE      EQU 32
+FS_ENTRIES_BLOCK   EQU 8
+OFF_FNAME          EQU 3
+OFF_DE_TR_SC       EQU 1
+OFF_GHDR_PTR       EQU 19
 
 KEYVECTOR          EQU 084A3H
 KEYDATA            EQU 08504H
 
-GEOS_STACK         EQU 07F00H
-GEOS_IRQ_STACK     EQU 07F80H   ; interrupt stack: 07F00-07F7F
+; Stacks live in upper memory: every byte of $0000-$7F3F belongs to GEOS
+; applications and the back screen (generated-specs/geos-memory-map.md).
+GEOS_STACK         EQU 08200H   ; main stack grows down into 08000-081FF
+GEOS_IRQ_STACK     EQU 08300H   ; interrupt stack: 08200-082FF
 GEOS_COMMON_END    EQU 07FFFH
+COMMON_CORE        EQU 07F40H   ; 64-byte code core that survives bank switches
+KERNEL_BASE        EQU 0B000H   ; kernel image: $B000 up to RAM_PAGEMAP
+KERNEL_LIMIT       EQU 0EFFFH
+APP_AREA_BASE      EQU 00400H   ; GEOS application and overlay area
+APP_AREA_END       EQU 05FFFH
 
 GEOS_SVC_FIRSTINIT EQU 0
 GEOS_SVC_MAINLOOP  EQU 1
@@ -112,10 +130,37 @@ GEOS_SVC_DRAWSPRITE EQU 52
 GEOS_SVC_POSSPRITE EQU 53
 GEOS_SVC_ENABLSPRITE EQU 54
 GEOS_SVC_DISABLSPRITE EQU 55
-GEOS_SVC_COUNT     EQU 56
+GEOS_SVC_FINDBAMBIT EQU 56
+GEOS_SVC_FREEBLOCK EQU 57
+GEOS_SVC_BLKALLOC EQU 58
+GEOS_SVC_NXTBLOCKALLOC EQU 59
+GEOS_SVC_GET1STDIR EQU 60
+GEOS_SVC_GETNEXTDIR EQU 61
+GEOS_SVC_FINDFILE EQU 62
+GEOS_SVC_READFILE EQU 63
+GEOS_SVC_WRITEFILE EQU 64
+GEOS_SVC_FOLLOWCHAIN EQU 65
+GEOS_SVC_DELETEFILE EQU 66
+GEOS_SVC_ALLOCRAM  EQU 67
+GEOS_SVC_FREERAM   EQU 68
+GEOS_SVC_GETRAMINFO EQU 69
+GEOS_SVC_COUNT     EQU 70
+
+; Extended RAM (Model 4 banks 1 and 2 form one 64K GEOS RAM bank).
+RAM_PAGEMAP        EQU 0F000H   ; 256 pages: 0 free, 1 used, 0FFH absent
+RAM_BOUNCE         EQU 07F80H   ; 128-byte common-memory transfer buffer (2 halves)
+RAM_CHUNK          EQU 64
+GEOS_BANKTEST      EQU 0849EH   ; BANK_SELFTEST result: 0 = pass, else step
+GEOS_APPTEST       EQU 0849FH   ; APP_AREA_TEST result: 0 = intact, 1 = damaged, 0FFH = not run
+RAM_OK             EQU 0
+RAM_ERR_NOBANK     EQU 1
+RAM_ERR_RANGE      EQU 2
+RAM_ERR_VERIFY     EQU 3
+RAM_ERR_BADOP      EQU 4
+RAM_ERR_NOSPACE    EQU 5
 GFX_SHADOW         EQU 09000H   ; 40-byte x 200-row logical front buffer
-GFX_BACK           EQU 05600H   ; 8 KB common buffer, clear of code and both stacks
-GFX_TEST_CAPTURE   EQU 09000H   ; self-test-only 80-byte x 240-row dump
+GFX_BACK           EQU 06000H   ; original GEOS BACK_SCR_BASE; ends at $7F3F
+GFX_TEST_CAPTURE   EQU 00400H   ; self-test-only 80-byte x 240-row dump in the application area
 
 
 ; Mouse state. GEOS keeps mouseXPos/mouseYPos at $3A/$3C, but $38-$3F are the

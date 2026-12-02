@@ -116,8 +116,8 @@ def main():
         out2 = read_until(proc, "849a:", 20) + read_until(proc, "(zbx)", 5)
         send("849d / 1")
         out_g = read_until(proc, "849d:", 20) + read_until(proc, "(zbx)", 5)
-        send("9000 / 19200")
-        shot = read_until(proc, "dae0:", 120) + read_until(proc, "(zbx)", 10)
+        send("0400 / 19200")
+        shot = read_until(proc, "4ef0:", 120) + read_until(proc, "(zbx)", 10)
         send("delete *")
         send(f"break {symbol('MainLoopTickWork')}")
         send("cont")
@@ -152,7 +152,7 @@ def main():
         chunks = {}
         for line in shot.splitlines():
             lm = re.match(r"\s*([0-9a-f]{4}):\s+((?:[0-9a-f]{2} ?)+)", line)
-            if lm and 0x9000 <= int(lm.group(1), 16) < 0x9000 + 19200:
+            if lm and 0x0400 <= int(lm.group(1), 16) < 0x0400 + 19200:
                 chunks[int(lm.group(1), 16)] = bytes.fromhex(lm.group(2).replace(" ", ""))
         screen = b"".join(chunks[a] for a in sorted(chunks))
         import gfx_model

@@ -1,30 +1,23 @@
-        ORG 01300H
-
         INCLUDE "platform.inc"
         INCLUDE "geos.inc"
 
+        ORG KERNEL_BASE
+
         JP      CrossDeviceInit
 
-; RST 38h: common-memory interrupt entry.
-        ORG 00038H
-        JP      GEOSInterrupt
-
-; NMI: FDC events only.
-        ORG 00066H
-        JP      NMIEntry
-
-; RST 40h: GEOS service gate.
-        ORG 00040H
-        JP      GEOSCallGate
-
-        ORG 01303H
+        ORG KERNEL_BASE+3
 
 CrossDeviceInit:
         DI
-        LD      SP,GEOS_STACK
         XOR     A
+        OUT     (PORT_NMI_MASK),A       ; stop LBOOT's FDC NMIs before changing vectors
+        LD      SP,GEOS_STACK
         LD      (GEOS_INIT_STATE),A
         LD      (GEOS_ERROR_CODE),A
+
+        IFDEF APP_AREA_TEST
+        CALL    AppAreaFill
+        ENDIF
 
         ; The first image has a Model 4 boot contract. The boot sector has
         ; already selected this map; repeat it here so the kernel owns it.
@@ -45,7 +38,10 @@ CrossDeviceInit:
         CALL    InitGraphics
         JR      C,InitFailure
         CALL    TextInit
-        CALL    OpenDisk        ; failure is recorded in GEOS_DISK_ERROR
+        CALL    OpenDisk
+        IFDEF BANK_SELFTEST
+        CALL    BankSelfTest
+        ENDIF
         IFDEF DISK_SELFTEST
         CALL    DiskSelfTest
         ENDIF
@@ -62,6 +58,9 @@ CrossDeviceInit:
         CALL    MseSelfTestInit
         ENDIF
 
+        IFDEF APP_AREA_TEST
+        CALL    AppAreaCheck
+        ENDIF
         LD      A,01H
         LD      (GEOS_INIT_STATE),A
         EI
@@ -90,26 +89,26 @@ ProbeFailed:
         RET
 
 InitBankManager:
-        ; Bank 0 is mandatory. Alternate-bank probing is isolated so it can
-        ; be replaced by the full destructive-test implementation.
         LD      A,PROFILE_MODEL4
         LD      (GEOS_PROFILE),A
-        LD      A,01H
-        LD      (GEOS_BANK_MASK),A
-        LD      A,MODEL4_BANK0
-        OUT     (PORT_MEMCFG),A
-        LD      (CurrentMemConfig),A
-        OR      A
-        RET
+        CALL    ProbeBanks
+        JP      InitRamPages
 
 InstallVectors:
+        ; LBOOT owns low memory until the CMD transfer; install vectors only
+        ; after the entire kernel has been loaded.
+        LD      A,0C3H                  ; JP nn
+        LD      (0038H),A
+        LD      (0040H),A
+        LD      (0066H),A
         LD      HL,GEOSInterrupt
         LD      (0039H),HL
         LD      HL,GEOSCallGate
         LD      (0041H),HL
+        LD      HL,NMIEntry
+        LD      (0067H),HL
         IM      1
         XOR     A
-        OUT     (PORT_NMI_MASK),A       ; no FDC NMI until a transfer needs it
         LD      (IrqPending),A
         LD      (DiskNmiPending),A
         LD      (GeosTick),A
@@ -221,35 +220,74 @@ ServiceTable:
         DW      PosSprite
         DW      EnablSprite
         DW      DisablSprite
+        DW      FindBAMBit
+        DW      FreeBlock
+        DW      BlkAlloc
+        DW      NxtBlkAlloc
+        DW      Get1stDirEntry
+        DW      GetNextDirEntry
+        DW      FindFile
+        DW      ReadFile
+        DW      WriteFile
+        DW      FollowChain
+        DW      DeleteFile
+        DW      AllocRAM
+        DW      FreeRAM
+        DW      GetRAMInfo
 
 SetNewMode:
         CALL    InitGraphics
         RET
 
-StashRAM:
-        SCF
-        RET
+        INCLUDE "bank.asm"
+        INCLUDE "filesystem.asm"
 
-FetchRAM:
-        SCF
-        RET
 
-SwapRAM:
-        SCF
-        RET
 
-VerifyRAM:
-        SCF
-        RET
-
-DoRAMOp:
-        SCF
-        RET
-
-CurrentMemConfig:
-        DB      MODEL4_ALL_RAM
 GEOS_PROBE:
         DB      05AH
+
+        IFDEF APP_AREA_TEST
+; The kernel must never write the GEOS application area. Fill it at the
+; start of boot, then confirm after all self-tests that it is unchanged.
+AppAreaPattern:
+        XOR     H
+        XOR     5AH
+        RET
+
+AppAreaFill:
+        LD      A,0FFH
+        LD      (GEOS_APPTEST),A
+        LD      HL,APP_AREA_BASE
+AppFillLoop:
+        LD      A,L
+        CALL    AppAreaPattern
+        LD      (HL),A
+        INC     HL
+        LD      A,H
+        CP      (APP_AREA_END+1)/256
+        JR      NZ,AppFillLoop
+        RET
+
+AppAreaCheck:
+        LD      HL,APP_AREA_BASE
+AppCheckLoop:
+        LD      A,L
+        CALL    AppAreaPattern
+        CP      (HL)
+        JR      NZ,AppCheckBad
+        INC     HL
+        LD      A,H
+        CP      (APP_AREA_END+1)/256
+        JR      NZ,AppCheckLoop
+        XOR     A
+        LD      (GEOS_APPTEST),A
+        RET
+AppCheckBad:
+        LD      A,01H
+        LD      (GEOS_APPTEST),A
+        RET
+        ENDIF
 
         INCLUDE "interrupt.asm"
         INCLUDE "keyboard.asm"
@@ -260,5 +298,16 @@ GEOS_PROBE:
         INCLUDE "screen.asm"
         INCLUDE "bitmap.asm"
         INCLUDE "sprites.asm"
+KernelEnd:
+        IF KernelEnd > KERNEL_LIMIT+1
+        ERROR   kernel image overlaps RAM_PAGEMAP
+        ENDIF
+
+        ; Only these bytes sit below $8000; see common.asm.
+        ORG     COMMON_CORE
+        INCLUDE "common.asm"
+        IF CommonCoreEnd > RAM_BOUNCE
+        ERROR   common core overlaps the bounce buffer
+        ENDIF
 
         END

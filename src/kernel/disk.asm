@@ -213,8 +213,7 @@ DiskTimeout:
 FdcStatusToError:
         RET     Z
         BIT     7,A
-        LD      A,DERR_DEV_NOTFOUND
-        RET     NZ
+        JR      NZ,StatusNotReady
         BIT     6,A
         JR      Z,NotProtected
         LD      A,DERR_WR_PROTECT
@@ -232,6 +231,9 @@ NotFault:
 NotMissing:
         LD      A,DERR_CHKSUM
         OR      A
+        RET
+StatusNotReady:
+        LD      A,DERR_DEV_NOTFOUND
         RET
 
 ; Wait for the controller to leave BUSY. Carry set on timeout.
@@ -380,7 +382,7 @@ DiskTriesLeft:
         IFDEF DISK_SELFTEST
 ; Boot-time round trip used by `make selftest`: results go to
 ; GEOS_SELFTEST (0 = pass, 1 = data mismatch, 2 = bad LS-DOS GAT,
-; 3 = I/O error with the GEOS code in GEOS_SELFTEST+1).
+; 3 = I/O error with the GEOS code in GEOS_SELFTEST+1, 4 = status mapping).
 DiskSelfTest:
         LD      HL,SELFTEST_OUT
         LD      (R4L),HL
@@ -424,6 +426,18 @@ ComparePattern:
         CP      063H            ; GAT DOS version
         LD      A,2
         JR      NZ,SelfDone
+        LD      HL,StatusTestCases
+        LD      B,5
+StatusTestLoop:
+        LD      A,(HL)
+        OR      A
+        CALL    FdcStatusToError
+        INC     HL
+        CP      (HL)
+        LD      A,4
+        JR      NZ,SelfDone
+        INC     HL
+        DJNZ    StatusTestLoop
         XOR     A
         JR      SelfDone
 SelfMismatch:
@@ -435,4 +449,10 @@ SelfIoError:
 SelfDone:
         LD      (GEOS_SELFTEST),A
         RET
+StatusTestCases:
+        DB      080H,DERR_DEV_NOTFOUND
+        DB      040H,DERR_WR_PROTECT
+        DB      020H,DERR_WR_VER
+        DB      010H,DERR_HDR_NOT_THERE
+        DB      004H,DERR_CHKSUM
         ENDIF

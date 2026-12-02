@@ -32,7 +32,7 @@ The output is written to `build/`:
 * `geos-m4.cmd` - standalone GEOS Z80 CMD image;
 * `geos-m4.dmk` - bootable DMK: the LS-DOS boot track is kept and `SYS0/SYS`
   is replaced by the GEOS CMD (GAT, directory entry and sector CRCs updated),
-  so LS-DOS `LBOOT` loads it and jumps to the `$1300` bootstrap.
+  so LS-DOS `LBOOT` loads it and jumps to the `$B000` bootstrap.
 
 `make check` parses the DMK the way `LBOOT` does and verifies extents, GAT,
 load addresses and the transfer address. The template
@@ -58,6 +58,8 @@ down to `BOOT/SYS`, `DIR/SYS` and `SYS0/SYS` (the GEOS CMD) and creates the
 GEOS header, BAM and directory on logical track 2.
 
 * `make check` - static checks of the CMD, boot chain and GEOS volume.
+* `make diskopentest` - boots copies with valid and invalid GEOS headers and
+  checks the disk state and cached metadata.
 * `make selftest` - boots a `DISK_SELFTEST` build in xtrs (see
   `.github/skills/xtrs-debugging`) and verifies a write/read round trip.
   Override the emulator with `XTRS=` and `XTRS_ROM=`.
@@ -77,7 +79,7 @@ compares the readback screen with `tools/gfx_model.py`.
 
 `src/kernel/screen.asm` provides `GetScanLine`, rectangle imprint/recovery,
 and whole-screen save/recovery. The front and back stores are 40-byte by
-200-row logical buffers at `$9000` and `$5600`; the framebuffer backend
+200-row logical buffers at `$9000` and `$6000`; the framebuffer backend
 expands their pixels onto the 640x240 display. `src/kernel/bitmap.asm`
 implements GEOS packet-decoded `BitmapUp`, clipping, and inline rectangle and
 bitmap calls (services 39-51). The graphics self-test covers scanline access,
