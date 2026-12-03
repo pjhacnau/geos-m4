@@ -39,6 +39,9 @@ CrossDeviceInit:
         JR      C,InitFailure
         CALL    TextInit
         CALL    OpenDisk
+        IFDEF GEOS_FILE_SELFTEST
+        CALL    FsLoadSelfTest
+        ENDIF
         IFDEF BANK_SELFTEST
         CALL    BankSelfTest
         ENDIF
@@ -132,6 +135,17 @@ InitWorkspace:
         LDIR
         XOR     A
         LD      (GEOS_INPUT_STATE),A
+        LD      (GEOS_LAUNCH_STATE),A
+        LD      (GEOS_LAUNCH_TYPE),A
+        LD      (GEOS_DA_ACTIVE),A
+        LD      (GEOS_LAUNCH_ENTRY),A
+        LD      (GEOS_LAUNCH_ENTRY+1),A
+        LD      (GEOS_DESKTOP_ENTRY),A
+        LD      (GEOS_DESKTOP_ENTRY+1),A
+        LD      HL,DesktopEntry
+        LD      (GEOS_DESKTOP_ENTRY),HL
+        XOR     A
+        LD      (GEOS_DESKTOP_ACTIVE),A
         RET
 
 GEOSResetHandle:
@@ -234,6 +248,13 @@ ServiceTable:
         DW      AllocRAM
         DW      FreeRAM
         DW      GetRAMInfo
+        DW      GetFile
+        DW      LdFile
+        DW      ReadRecord
+        DW      LdDeskAcc
+        DW      LdApplic
+        DW      StartAppl
+        DW      EnterDesktop
 
 SetNewMode:
         CALL    InitGraphics
@@ -241,6 +262,8 @@ SetNewMode:
 
         INCLUDE "bank.asm"
         INCLUDE "filesystem.asm"
+        INCLUDE "launch.asm"
+        INCLUDE "desktop.asm"
 
 
 

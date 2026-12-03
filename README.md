@@ -60,9 +60,18 @@ GEOS header, BAM and directory on logical track 2.
 * `make check` - static checks of the CMD, boot chain and GEOS volume.
 * `make diskopentest` - boots copies with valid and invalid GEOS headers and
   checks the disk state and cached metadata.
+* `make filetest` - boots sequential and VLIR fixture files, then checks
+  `GetFile`/`LdFile`, header reads and multi-block payload loading.
 * `make selftest` - boots a `DISK_SELFTEST` build in xtrs (see
   `.github/skills/xtrs-debugging`) and verifies a write/read round trip.
   Override the emulator with `XTRS=` and `XTRS_ROM=`.
+
+`src/kernel/filesystem.asm` implements `GetFile` (service 70) and `LdFile`
+(service 71). `GetFile` searches the 16-byte padded name at `R6`; `LdFile`
+uses the directory entry at `R9` and loads sequential data or VLIR record 0
+to `R7` or the file-header start address. Both leave the file header in
+`FILE_HEADER`; application launch and overlay-record selection remain future
+work.
 
 ## Interrupts
 

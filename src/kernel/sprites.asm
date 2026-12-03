@@ -470,6 +470,7 @@ SpritePosX:       DS 16
 SpritePosY:       DS 8
 SpriteEnabled:    DB 0
 SpriteShown:      DB 0
+SpriteSnapshotEnd:
 SpriteIndex:      DB 0
 SpriteLoopIndex:  DB 0
 SpriteSource:     DW 0

@@ -313,48 +313,702 @@ FsChainIo:
         RET
 
 ReadFile:
-        LD      HL,(R7L)
-        LD      DE,(R1L)
-        LD      BC,(R2L)
         XOR     A
-        LD      (FsRemaining+0),BC
-FsReadBlock:
-        LD      A,E
-        OR      D
-        JR      Z,FsReadDone
-        LD      (R1L),DE
-        LD      IX,FS_BLOCK
-        LD      (R4L),IX
+        LD      (FsReadLimited),A
+        JP      FsReadFile
+
+; FsReadFile follows the GEOS two-byte block chain. R2=$FFFF means read
+; through the end of the chain; other lengths must be satisfied exactly.
+FsReadFile:
+        LD      HL,(R7L)
+        LD      (FsReadDest),HL
+        LD      HL,(R1L)
+        LD      (FsReadTS),HL
+        LD      HL,(R2L)
+        LD      (FsRemaining),HL
+        LD      A,H
+        CP      0FFH
+        JR      NZ,FsReadFinite
+        LD      A,L
+        CP      0FFH
+        JR      NZ,FsReadFinite
+        LD      A,1
+        LD      (FsReadUnlimited),A
+        JR      FsReadStart
+FsReadFinite:
+        XOR     A
+        LD      (FsReadUnlimited),A
+        LD      A,H
+        OR      L
+        JP      Z,FsReadSuccess
+FsReadStart:
+        LD      A,(FsReadLimited)
+        OR      A
+        JR      NZ,FsReadLoop
+        LD      HL,0
+        LD      (FsReadLimit),HL
+FsReadLoop:
+        LD      HL,(FsReadTS)
+        LD      A,H
+        OR      L
+        JP      Z,FsReadEndChain
+        LD      (R1L),HL
+        LD      HL,FS_BLOCK
+        LD      (R4L),HL
         CALL    ReadBlock
-        JR      C,FsFileIo
-        LD      DE,FS_BLOCK+2
+        JP      C,FsReadError
+        LD      A,(FsReadUnlimited)
+        OR      A
+        JR      NZ,FsReadFullBlock
         LD      BC,(FsRemaining)
         LD      A,B
-        OR      C
-        JR      Z,FsReadDone
-        LD      A,B
         OR      A
-        JR      NZ,FsReadCopyFull
+        JR      NZ,FsReadFullBlock
         LD      A,C
         CP      254
-        JR      C,FsReadCopyPartial
-FsReadCopyFull:
-        LD      BC,254
-        JR      FsReadCopy
-FsReadCopyPartial:
+        JR      NC,FsReadFullBlock
         LD      B,0
         LD      C,A
+        JR      FsReadCopyBlock
+FsReadFullBlock:
+        LD      BC,254
+FsReadCopyBlock:
+        LD      (FsCopyCount),BC
+        LD      HL,(FsReadDest)
+        LD      DE,(FsCopyCount)
+        ADD     HL,DE
+        JR      C,FsReadRange
+        LD      A,(FsReadLimited)
+        OR      A
+        JR      Z,FsReadCopy
+        LD      DE,(FsReadLimit)
+        OR      A
+        SBC     HL,DE
+        JR      C,FsReadCopy
+        JR      Z,FsReadCopy
+        JR      FsReadRange
 FsReadCopy:
+        LD      HL,FS_BLOCK+2
+        LD      DE,(FsReadDest)
+        LD      BC,(FsCopyCount)
         LDIR
-        LD      (FsRemaining),BC
-        LD      A,(FS_BLOCK)
-        LD      E,A
-        LD      A,(FS_BLOCK+1)
-        LD      D,A
-        JR      FsReadBlock
-FsReadDone:
+        LD      (FsReadDest),DE
+        LD      A,(FsReadUnlimited)
+        OR      A
+        JR      NZ,FsReadNext
+        LD      HL,(FsRemaining)
+        LD      DE,(FsCopyCount)
+        OR      A
+        SBC     HL,DE
+        LD      (FsRemaining),HL
+        JP      Z,FsReadSuccess
+FsReadNext:
+        LD      HL,(FS_BLOCK)
+        LD      (FsReadTS),HL
+        LD      A,H
+        OR      L
+        JP      NZ,FsReadLoop
+        LD      A,(FsReadUnlimited)
+        OR      A
+        JR      NZ,FsReadSuccess
+        LD      A,FS_ERR_EOF
+        JR      FsReadError
+FsReadEndChain:
+        LD      A,(FsReadUnlimited)
+        OR      A
+        JR      NZ,FsReadSuccess
+        LD      HL,(FsRemaining)
+        LD      A,H
+        OR      L
+        JR      Z,FsReadSuccess
+        LD      A,FS_ERR_EOF
+        JR      FsReadError
+FsReadRange:
+        LD      A,FS_ERR_RANGE
+FsReadError:
+        LD      (GEOS_ERROR_CODE),A
+        SCF
+        RET
+FsReadSuccess:
         XOR     A
         RET
+
+; GetFile: R6 points to a 16-byte padded GEOS filename. Finds the entry,
+; reads its header, and loads the first sequential/VLIR record.
+GetFile:
+        LD      HL,(R6L)
+        LD      (R0L),HL
+        CALL    FindFile
+        RET     C
+        LD      HL,FS_ENTRY
+        LD      (R9L),HL
+        JP      LdFile
+
+; LdFile: R9 points to a 32-byte directory entry (zero selects FS_ENTRY).
+; R7 optionally overrides the file-header load address. FILE_HEADER and
+; FS_ENTRY retain the loaded header and directory entry on return.
+LdFile:
+        LD      HL,(R9L)
+        LD      A,H
+        OR      L
+        JR      NZ,FsLoadCopyEntry
+        LD      HL,FS_ENTRY
+        JR      FsLoadEntryReady
+FsLoadCopyEntry:
+        LD      DE,FS_ENTRY
+        LD      BC,FS_ENTRY_SIZE
+        LDIR
+        LD      HL,FS_ENTRY
+FsLoadEntryReady:
+        LD      (R9L),HL
+        LD      (R5L),HL
+
+        LD      A,(FS_ENTRY+OFF_GHDR_PTR)
+        LD      (R1L),A
+        LD      A,(FS_ENTRY+OFF_GHDR_PTR+1)
+        LD      (R1H),A
+        LD      HL,FS_HEADER
+        LD      (R4L),HL
+        CALL    ReadBlock
+        RET     C
+
+        LD      A,(FS_HEADER+OFF_GHSTR_TYPE)
+        CP      FS_STRUCT_SEQ
+        JR      Z,FsLoadSequential
+        CP      FS_STRUCT_VLIR
+        JP      NZ,FsLoadBadFormat
+        XOR     A
+        LD      (R8L),A
+        CALL    ReadRecord
+        RET
+FsLoadSequential:
+        LD      A,(FS_ENTRY+OFF_DE_TR_SC)
+        LD      (FsReadTS),A
+        LD      A,(FS_ENTRY+OFF_DE_TR_SC+1)
+        LD      (FsReadTS+1),A
+FsLoadTarget:
+        LD      HL,(R7L)
+        LD      A,H
+        OR      L
+        JR      NZ,FsLoadCheckTarget
+        LD      HL,(FS_HEADER+OFF_GHST_ADDR)
+        LD      (R7L),HL
+FsLoadCheckTarget:
+        LD      HL,(R7L)
+        LD      DE,APP_AREA_BASE
+        OR      A
+        SBC     HL,DE
+        JR      C,FsLoadBadRange
+        LD      HL,(R7L)
+        LD      DE,APP_AREA_END+1
+        OR      A
+        SBC     HL,DE
+        JR      NC,FsLoadBadRange
+        LD      HL,APP_AREA_END+1
+        LD      (FsReadLimit),HL
+        LD      A,1
+        LD      (FsReadLimited),A
+        LD      HL,0FFFFH
+        LD      (R2L),HL
+        LD      HL,(FsReadTS)
+        LD      (R1L),HL
+        JP      FsReadFile
+
+; ReadRecord: load a VLIR record selected by R8L.  FS_ENTRY and FILE_HEADER
+; must describe the open VLIR file (GetFile/LdFile establish both).  R7
+; optionally supplies the destination; zero uses the file-header start.
+ReadRecord:
+        LD      A,(FS_HEADER+OFF_GHSTR_TYPE)
+        CP      FS_STRUCT_VLIR
+        JR      NZ,FsLoadBadFormat
+        LD      A,(R8L)
+        CP      127
+        JR      NC,FsLoadRecordRange
+        LD      A,(FS_ENTRY+OFF_DE_TR_SC)
+        LD      (R1L),A
+        LD      A,(FS_ENTRY+OFF_DE_TR_SC+1)
+        LD      (R1H),A
+        LD      HL,FS_BLOCK
+        LD      (R4L),HL
+        CALL    ReadBlock
+        RET     C
+        LD      A,(R8L)
+        ADD     A,A
+        LD      E,A
+        LD      D,0
+        LD      HL,FS_BLOCK+2
+        ADD     HL,DE
+        LD      A,(HL)
+        LD      (FsReadTS),A
+        INC     HL
+        LD      A,(HL)
+        LD      (FsReadTS+1),A
+        LD      A,(FsReadTS)
+        LD      B,A
+        LD      A,(FsReadTS+1)
+        OR      B
+        JR      Z,FsLoadNoRecord
+        JP      FsLoadTarget
+
+FsLoadNoRecord:
+        LD      A,FS_ERR_OUT_RECORDS
+        JR      FsLoadError
+FsLoadRecordRange:
+        LD      A,FS_ERR_INV_RECORD
+        JR      FsLoadError
+FsLoadBadFormat:
+        LD      A,FS_ERR_FORMAT
+        JR      FsLoadError
+FsLoadBadRange:
+        LD      A,FS_ERR_RANGE
+FsLoadError:
+        LD      (GEOS_ERROR_CODE),A
+        SCF
+        RET
+
+        IFDEF GEOS_FILE_SELFTEST
+; Test fixture is installed by tools/run_file_selftest.py.
+FsLoadSelfTest:
+        LD      A,0FFH
+        LD      (GEOS_FILETEST),A
+        LD      HL,FsTestSeqName
+        LD      (R6L),HL
+        LD      HL,0
+        LD      (R7L),HL
+        CALL    GetFile
+        JP      C,FsTestSeqError
+        LD      HL,0400H
+        LD      A,(HL)
+        CP      025H
+        JP      NZ,FsTestDataError
+        INC     HL
+        LD      A,(HL)
+        CP      028H
+        JP      NZ,FsTestDataError
+        LD      HL,04FEH
+        LD      A,(HL)
+        CP      01FH
+        JP      NZ,FsTestDataError
+        INC     HL
+        LD      A,(HL)
+        CP      022H
+        JP      NZ,FsTestDataError
+        LD      HL,052BH
+        LD      A,(HL)
+        CP      0A6H
+        JP      NZ,FsTestDataError
+
+        LD      HL,FsTestVlirName
+        LD      (R0L),HL
+        CALL    FindFile
+        JP      C,FsTestFindError
+        LD      HL,FS_ENTRY
+        LD      (R9L),HL
+        LD      HL,0700H
+        LD      (R7L),HL
+        CALL    LdFile
+        JP      C,FsTestLoadError
+        LD      HL,0700H
+        LD      A,(HL)
+        CP      0B0H
+        JP      NZ,FsTestDataError
+        INC     HL
+        LD      A,(HL)
+        CP      0B7H
+        JP      NZ,FsTestDataError
+        LD      HL,07FDH
+        LD      A,(HL)
+        CP      09BH
+        JP      NZ,FsTestDataError
+        LD      A,1
+        LD      (R8L),A
+        LD      HL,0800H
+        LD      (R7L),HL
+        CALL    ReadRecord
+        JP      C,FsTestLoadError
+        LD      HL,0800H
+        LD      A,(HL)
+        CP      03CH
+        JP      NZ,FsTestDataError
+        INC     HL
+        LD      A,(HL)
+        CP      043H
+        JP      NZ,FsTestDataError
+        LD      A,126
+        LD      (R8L),A
+        CALL    ReadRecord
+        JP      NC,FsTestInvalidError
+        LD      A,(GEOS_ERROR_CODE)
+        CP      FS_ERR_OUT_RECORDS
+        JP      NZ,FsTestInvalidError
+        LD      HL,FsTestAppName
+        LD      (R0L),HL
+        CALL    FindFile
+        JP      C,FsTestFindError
+        LD      HL,FS_ENTRY
+        LD      (R9L),HL
+        LD      HL,01234H
+        LD      (MOUSEVECTOR),HL
+        LD      A,50
+        LD      (leftMargin),A
+        CALL    LdApplic
+        JP      C,FsTestLaunchError
+        LD      A,(GEOS_LAUNCHTEST)
+        CP      0A1H
+        JP      NZ,FsTestLaunchError
+        LD      A,(GEOS_LAUNCH_TYPE)
+        CP      LAUNCH_APPLICATION
+        JP      NZ,FsTestLaunchError
+        LD      HL,(MOUSEVECTOR)
+        LD      A,H
+        OR      L
+        JP      NZ,FsTestLaunchError
+        LD      A,(leftMargin)
+        OR      A
+        JP      NZ,FsTestLaunchError
+        LD      HL,(GEOS_LAUNCH_ENTRY)
+        LD      DE,0C00H
+        OR      A
+        SBC     HL,DE
+        JP      NZ,FsTestLaunchError
+
+        LD      HL,FsTestDeskName
+        LD      (R0L),HL
+        CALL    FindFile
+        JP      C,FsTestFindError
+        LD      HL,FS_ENTRY
+        LD      (R9L),HL
+        LD      A,1
+        LD      (GEOS_DA_ACTIVE),A
+        CALL    LdDeskAcc
+        JP      NC,FsTestDeskLaunchError
+        LD      A,(GEOS_ERROR_CODE)
+        CP      FS_ERR_DA_BUSY
+        JP      NZ,FsTestDeskLaunchError
+        XOR     A
+        LD      (GEOS_DA_ACTIVE),A
+        LD      (FsTestSavedSP),SP
+        LD      SP,05080H
+        CALL    LdDeskAcc
+        LD      SP,(FsTestSavedSP)
+        JP      NC,FsTestDeskLaunchError
+        CP      FS_ERR_DA_STACK
+        JP      NZ,FsTestDeskLaunchError
+
+        ; A 22-page allocation leaves too little room for the snapshot.
+        LD      B,22
+        CALL    AllocRAM
+        JP      C,FsTestDeskLaunchError
+        CALL    LdDeskAcc
+        JP      NC,FsTestDeskLaunchError
+        CP      RAM_ERR_NOSPACE
+        JP      NZ,FsTestDeskLaunchError
+        LD      HL,0
+        LD      (R1L),HL
+        LD      B,22
+        CALL    FreeRAM
+        JP      C,FsTestDeskLaunchError
+
+        ; Reserve three pages so the snapshot starts at a nonzero bank offset.
+        LD      B,3
+        CALL    AllocRAM
+        JP      C,FsTestDeskLaunchError
+        LD      HL,FsTestBankPattern
+        LD      (R0L),HL
+        LD      HL,1
+        LD      (R2L),HL
+        XOR     A
+        LD      (R3L),A
+        CALL    StashRAM
+        JP      C,FsTestDeskLaunchError
+        LD      HL,FsTestDaCaller
+        LD      DE,0D80H
+        LD      BC,FsTestDaCallerEnd-FsTestDaCaller
+        LDIR
+        LD      A,061H
+        LD      (05FFFH),A
+        LD      A,062H
+        LD      (GFX_BACK),A
+        LD      A,063H
+        LD      (GFX_BACK+GFX_BUFFER_SIZE-1),A
+        LD      A,064H
+        LD      (GFX_SHADOW),A
+        LD      A,065H
+        LD      (GFX_SHADOW+GFX_BUFFER_SIZE-1),A
+        LD      A,066H
+        LD      (SpriteData),A
+        XOR     A
+        OUT     (PORT_GFX_X),A
+        OUT     (PORT_GFX_Y),A
+        LD      A,03AH
+        OUT     (PORT_GFX_DATA),A
+        LD      A,79
+        OUT     (PORT_GFX_X),A
+        LD      A,239
+        OUT     (PORT_GFX_Y),A
+        LD      A,03BH
+        OUT     (PORT_GFX_DATA),A
+        LD      A,37
+        OUT     (PORT_GFX_X),A
+        LD      A,119
+        OUT     (PORT_GFX_Y),A
+        LD      A,069H
+        OUT     (PORT_GFX_DATA),A
+        LD      HL,320
+        LD      (MsPX),HL
+        LD      A,120
+        LD      (MsPY),A
+        CALL    MouseShow
+        LD      A,(MsSave)
+        LD      (FsTestMsSaved),A
+        LD      A,40
+        OUT     (PORT_GFX_X),A
+        LD      A,120
+        OUT     (PORT_GFX_Y),A
+        IN      A,(PORT_GFX_DATA)
+        LD      (FsTestCursorPixel),A
+        LD      HL,01234H
+        LD      (MOUSEVECTOR),HL
+
+        ; Fail after one data block has overwritten the caller's code.
+        LD      A,17
+        LD      (FS_ENTRY+OFF_DE_TR_SC+1),A
+        CALL    0D80H
+        JP      NC,FsTestDeskLaunchError
+        CP      DERR_INV_TRACK
+        JP      NZ,FsTestDeskLaunchError
+        LD      A,(GEOS_ERROR_CODE)
+        CP      DERR_INV_TRACK
+        JP      NZ,FsTestDeskLaunchError
+        CALL    FsTestDaCheck
+        JP      C,FsTestDeskLaunchError
+        LD      A,14
+        LD      (FS_ENTRY+OFF_DE_TR_SC+1),A
+        LD      A,15
+        LD      (FS_ENTRY+OFF_GHDR_PTR+1),A
+        CALL    0D80H
+        JP      NC,FsTestDeskLaunchError
+        CP      FS_ERR_RANGE
+        JP      NZ,FsTestDeskLaunchError
+        CALL    FsTestDaCheck
+        JP      C,FsTestDeskLaunchError
+        LD      A,13
+        LD      (FS_ENTRY+OFF_GHDR_PTR+1),A
+        CALL    0D80H
+        JP      C,FsTestDeskLaunchError
+        CALL    FsTestDaCheck
+        JP      C,FsTestDeskLaunchError
+        CALL    MouseHide
+        LD      A,40
+        OUT     (PORT_GFX_X),A
+        LD      A,120
+        OUT     (PORT_GFX_Y),A
+        IN      A,(PORT_GFX_DATA)
+        LD      HL,FsTestMsSaved
+        CP      (HL)
+        JP      NZ,FsTestDeskLaunchError
+        LD      A,(GEOS_LAUNCHTEST)
+        CP      0A2H
+        JP      NZ,FsTestDeskLaunchError
+        LD      A,(GEOS_LAUNCH_TYPE)
+        CP      LAUNCH_APPLICATION
+        JP      NZ,FsTestDeskLaunchError
+        LD      A,(GEOS_LAUNCH_STATE)
+        CP      1
+        JP      NZ,FsTestDeskLaunchError
+        LD      A,(GEOS_DA_ACTIVE)
+        OR      A
+        JP      NZ,FsTestDeskLaunchError
+        LD      HL,(MOUSEVECTOR)
+        LD      DE,01234H
+        OR      A
+        SBC     HL,DE
+        JP      NZ,FsTestDeskLaunchError
+        LD      HL,(GEOS_LAUNCH_ENTRY)
+        LD      DE,0C00H
+        OR      A
+        SBC     HL,DE
+        JP      NZ,FsTestDeskLaunchError
+
+        LD      HL,FsTestBankPattern
+        LD      (R0L),HL
+        LD      HL,0
+        LD      (R1L),HL
+        LD      HL,1
+        LD      (R2L),HL
+        XOR     A
+        LD      (R3L),A
+        CALL    VerifyRAM
+        JP      C,FsTestDeskLaunchError
+        LD      HL,0
+        LD      (R1L),HL
+        LD      B,3
+        CALL    FreeRAM
+        JP      C,FsTestDeskLaunchError
+        LD      B,DA_PAGES
+        CALL    AllocRAM
+        JP      C,FsTestDeskLaunchError
+        LD      B,DA_PAGES
+        CALL    FreeRAM
+        JP      C,FsTestDeskLaunchError
+
+        LD      HL,FsTestAppName
+        LD      (R0L),HL
+        CALL    FindFile
+        JP      C,FsTestFindError
+        LD      HL,FS_ENTRY
+        LD      (R9L),HL
+        CALL    LdDeskAcc
+        JP      NC,FsTestInvalidLaunchError
+        LD      A,(GEOS_ERROR_CODE)
+        CP      FS_ERR_BAD_TYPE
+        JP      NZ,FsTestInvalidLaunchError
+        CALL    EnterDesktop
+        JP      C,FsTestInvalidLaunchError
+        LD      A,(GEOS_DESKTOP_ACTIVE)
+        CP      1
+        JP      NZ,FsTestInvalidLaunchError
+        LD      A,(GEOS_LAUNCH_TYPE)
+        OR      A
+        JP      NZ,FsTestInvalidLaunchError
+        LD      HL,(GEOS_LAUNCH_ENTRY)
+        LD      DE,DesktopEntry
+        OR      A
+        SBC     HL,DE
+        JP      NZ,FsTestInvalidLaunchError
+        XOR     A
+        LD      (GEOS_DESKTOP_ENTRY),A
+        LD      (GEOS_DESKTOP_ENTRY+1),A
+        CALL    EnterDesktop
+        JP      NC,FsTestInvalidLaunchError
+        LD      A,(GEOS_ERROR_CODE)
+        CP      FS_ERR_NO_DESKTOP
+        JP      NZ,FsTestInvalidLaunchError
+        LD      HL,DesktopEntry
+        LD      (GEOS_DESKTOP_ENTRY),HL
+        XOR     A
+        LD      (GEOS_FILETEST),A
+        RET
+FsTestSeqError:
+        LD      A,1
+        JR      FsTestDone
+FsTestDataError:
+        LD      A,2
+        JR      FsTestDone
+FsTestFindError:
+        LD      A,3
+        JR      FsTestDone
+FsTestLoadError:
+        LD      A,4
+        JR      FsTestDone
+FsTestInvalidError:
+        LD      A,5
+        JR      FsTestDone
+FsTestLaunchError:
+        LD      A,6
+        JR      FsTestDone
+FsTestDeskLaunchError:
+        LD      A,7
+        JR      FsTestDone
+FsTestInvalidLaunchError:
+        LD      A,8
+FsTestDone:
+        LD      (GEOS_FILETEST),A
+        RET
+FsTestDaCheck:
+        LD      HL,FsTestDaCaller
+        LD      DE,0D80H
+        LD      B,FsTestDaCallerEnd-FsTestDaCaller
+FsTestDaCodeLoop:
+        LD      A,(DE)
+        CP      (HL)
+        JR      NZ,FsTestDaBad
+        INC     HL
+        INC     DE
+        DJNZ    FsTestDaCodeLoop
+        LD      A,(0400H)
+        CP      025H
+        JR      NZ,FsTestDaBad
+        LD      A,(05FFFH)
+        CP      061H
+        JR      NZ,FsTestDaBad
+        LD      A,(GFX_BACK)
+        CP      062H
+        JR      NZ,FsTestDaBad
+        LD      A,(GFX_BACK+GFX_BUFFER_SIZE-1)
+        CP      063H
+        JR      NZ,FsTestDaBad
+        LD      A,(GFX_SHADOW)
+        CP      064H
+        JR      NZ,FsTestDaBad
+        LD      A,(GFX_SHADOW+GFX_BUFFER_SIZE-1)
+        CP      065H
+        JR      NZ,FsTestDaBad
+        LD      A,(SpriteData)
+        CP      066H
+        JR      NZ,FsTestDaBad
+        LD      A,(MsSave)
+        LD      HL,FsTestMsSaved
+        CP      (HL)
+        JR      NZ,FsTestDaBad
+        LD      A,(MsShown)
+        CP      1
+        JR      NZ,FsTestDaBad
+        LD      A,37
+        OUT     (PORT_GFX_X),A
+        LD      A,119
+        OUT     (PORT_GFX_Y),A
+        IN      A,(PORT_GFX_DATA)
+        CP      069H
+        JR      NZ,FsTestDaBad
+        LD      A,40
+        OUT     (PORT_GFX_X),A
+        LD      A,120
+        OUT     (PORT_GFX_Y),A
+        IN      A,(PORT_GFX_DATA)
+        LD      HL,FsTestCursorPixel
+        CP      (HL)
+        JR      NZ,FsTestDaBad
+        XOR     A
+        OUT     (PORT_GFX_X),A
+        OUT     (PORT_GFX_Y),A
+        IN      A,(PORT_GFX_DATA)
+        CP      03AH
+        JR      NZ,FsTestDaBad
+        LD      A,79
+        OUT     (PORT_GFX_X),A
+        LD      A,239
+        OUT     (PORT_GFX_Y),A
+        IN      A,(PORT_GFX_DATA)
+        CP      03BH
+        JR      NZ,FsTestDaBad
+        XOR     A
+        RET
+FsTestDaBad:
+        SCF
+        RET
+FsTestDaCaller:
+        CALL    LdDeskAcc
+        RET
+FsTestDaCallerEnd:
+FsTestBankPattern:
+        DB      05AH
+FsTestSavedSP:
+        DW      0
+FsTestMsSaved:
+        DB      0
+FsTestCursorPixel:
+        DB      0
+FsTestSeqName:
+        DB      "SEQTEST         "
+FsTestVlirName:
+        DB      "VLIRTEST        "
+FsTestAppName:
+        DB      "APPTEST         "
+FsTestDeskName:
+        DB      "DACTEST         "
+        ENDIF
+
 FsFileIo:
         SCF
         RET
@@ -474,3 +1128,9 @@ FsDirSector: DB FS_DIR_FIRST
 FsDirIndex: DB 0
 FsChainCount: DB 0
 FsRemaining: DW 0
+FsReadTS: DW 0
+FsReadDest: DW 0
+FsReadLimit: DW 0
+FsCopyCount: DW 0
+FsReadUnlimited: DB 0
+FsReadLimited: DB 0

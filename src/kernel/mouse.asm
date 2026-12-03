@@ -927,6 +927,7 @@ MsNCols:        DB      0
 MsShift:        DB      0
 MsBuf:          DS      4
 MsSave:         DS      CURSOR_ROWS*2
+MsSnapshotEnd:
 
         IFDEF MSE_SELFTEST
 ; Live test: take the mouse at logical (160,100) with recording callbacks.
