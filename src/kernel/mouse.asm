@@ -899,6 +899,7 @@ DcbNoKey:
         INCLUDE "cursor.inc"
 
 ; State shared with the interrupt handler (common memory).
+MouseSnapshotStart:
 MsOwner:        DB      0
 MsPhase:        DB      0
 MsHdr:          DB      0

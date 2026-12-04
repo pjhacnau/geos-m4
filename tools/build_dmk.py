@@ -133,10 +133,52 @@ def install_sys0(dmk, payload):
 GEOS_DIR_TRACK = 2
 GEOS_SIGNATURE = b"GEOS format V1.0"
 GEOS_RESERVED_META = 4  # header, two BAM blocks, first (empty) directory block
+GEOS_DEMO_FILES = (
+    (b"WELCOME", b"GEOS Model 4 demo disk."),
+    (b"SAMPLE DATA", b"This is a sample GEOS file."),
+    (b"GEOS INFO", b"Files appear on the desktop."),
+)
+
+
+def install_geos_demo_files(dmk, bam, directory):
+    """Install small sequential files so a fresh image has desktop icons."""
+    cyl = GEOS_DIR_TRACK - 1
+    for index, (name, payload) in enumerate(GEOS_DEMO_FILES):
+        header_sector = 4 + index * 2
+        data_sector = header_sector + 1
+        for sector in (header_sector, data_sector):
+            if not bam[cyl][sector]:
+                raise SystemExit(f"GEOS demo block {GEOS_DIR_TRACK}/{sector} is unavailable")
+            bam[cyl][sector] = 0
+
+        entry = bytearray(32)
+        entry[0] = 0x83
+        entry[1:3] = bytes((GEOS_DIR_TRACK, data_sector))
+        entry[3:19] = name.ljust(16, b" ")
+        entry[19:21] = bytes((GEOS_DIR_TRACK, header_sector))
+        entry[21] = 0  # sequential structure
+        entry[22] = 0  # ordinary data file
+        entry[28:30] = len(payload).to_bytes(2, "little")
+        directory[2 + index * 32:34 + index * 32] = entry
+
+        header = bytearray(256)
+        header[0:2] = bytes((0, 0xFF))
+        header[68:71] = bytes((0x83, 0, 0))
+        start = 0x0400
+        end = start + len(payload) - 1
+        header[71:73] = start.to_bytes(2, "little")
+        header[73:75] = end.to_bytes(2, "little")
+        header[75:77] = start.to_bytes(2, "little")
+        header[77:93] = name.ljust(16, b" ")
+        dmk.lwrite(cyl, header_sector, bytes(header))
+
+        data = bytearray(256)
+        data[2:2 + len(payload)] = payload
+        dmk.lwrite(cyl, data_sector, bytes(data))
 
 
 def create_geos_volume(dmk, name=b"GEOSM4"):
-    """Write the GEOS header, BAM and empty directory on logical track 2.
+    """Write the GEOS header, BAM and demo directory on logical track 2.
 
     A GEOS block is free only if its LS-DOS granule is free in the GAT, so
     boot files, system files and the LS-DOS directory cylinder are reserved
@@ -166,14 +208,16 @@ def create_geos_volume(dmk, name=b"GEOSM4"):
     header[0x90:0xA0] = name.ljust(16, b"\xa0")
     header[0xAD:0xAD + len(GEOS_SIGNATURE)] = GEOS_SIGNATURE
 
+    directory = bytearray(256)
+    directory[0:2] = bytes([0, 0xFF])
+    install_geos_demo_files(dmk, bam, directory)
+
     bam_blocks = [bytearray(256), bytearray(256)]
     for t in range(1, tracks + 1):
         block, index = divmod(t - 1, 40)
         for sec in range(SECTORS_PER_CYL):
             if bam[t - 1][sec]:
                 bam_blocks[block][index * 5 + sec // 8] |= 1 << (sec % 8)
-    directory = bytearray(256)
-    directory[0:2] = bytes([0, 0xFF])
 
     cyl = GEOS_DIR_TRACK - 1
     for sec, block in enumerate((header, *bam_blocks, directory)):

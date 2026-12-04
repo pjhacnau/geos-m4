@@ -362,6 +362,7 @@ GeosSignature:
         DB      "GEOS format V1.0"
 GeosSignatureEnd:
 
+DiskSnapshotStart:
 DiskTracks:
         DB      80              ; physical cylinder limit until OpenDisk
 DiskFdcCyl:
@@ -378,6 +379,7 @@ DiskSelect:
         DB      FDC_SELECT_DRIVE0
 DiskTriesLeft:
         DB      00H
+DiskSnapshotEnd:
 
         IFDEF DISK_SELFTEST
 ; Boot-time round trip used by `make selftest`: results go to

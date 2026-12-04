@@ -111,6 +111,10 @@ GetTick:
 ; MainLoop: sleep until an interrupt, then run deferred work.
 MainLoop:
         HALT
+MainLoopPoll:
+        IFDEF DESKTOP_LAUNCH_SELFTEST
+        CALL    DesktopLaunchTestPoll
+        ENDIF
         LD      A,(IrqPending)
         OR      A
         JR      Z,MainLoopKeys

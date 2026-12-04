@@ -51,6 +51,7 @@ GEOS_DA_SAVE       EQU 084DBH   ; 10 bytes: vectors at MOUSEVECTOR..OTHERPRESSVE
 GEOS_DA_ACTIVE     EQU 084E5H   ; nonzero while a desk accessory runs
 GEOS_DA_TYPE       EQU 084E6H   ; caller's GEOS_LAUNCH_TYPE
 GEOS_DA_ENTRY      EQU 084E7H   ; word, caller's GEOS_LAUNCH_ENTRY
+GEOS_FS_STATE      EQU 084E9H   ; filesystem runtime state preserved across desk accessories
 
 ; Directory header and BAM blocks cached from GEOS track 2, then scratch.
 DISK_HDR           EQU 08600H

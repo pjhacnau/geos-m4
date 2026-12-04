@@ -4,6 +4,7 @@
 import sys
 from pathlib import Path
 
+from build_dmk import GEOS_DEMO_FILES
 from dmk import Dmk
 
 
@@ -37,9 +38,29 @@ def main() -> int:
     directory = dmk.lread(TRACK - 1, DIR_SECTOR)
     if directory[:2] != b"\x00\xff":
         raise SystemExit("FAIL: initial directory terminator is invalid")
+    for index, (name, payload) in enumerate(GEOS_DEMO_FILES):
+        entry = directory[2 + index * 32:34 + index * 32]
+        if entry[0] != 0x83 or entry[3:19] != name.ljust(16, b" "):
+            raise SystemExit(f"FAIL: demo directory entry {index} is invalid")
+        if entry[21:23] != b"\x00\x00":
+            raise SystemExit(f"FAIL: demo file {name!r} has unexpected type/structure")
+        if int.from_bytes(entry[28:30], "little") != len(payload):
+            raise SystemExit(f"FAIL: demo file {name!r} has incorrect size")
+        data_track, data_sector = entry[1:3]
+        header_track, header_sector = entry[19:21]
+        for track, sector in ((data_track, data_sector), (header_track, header_sector)):
+            if free(track, sector):
+                raise SystemExit(f"FAIL: demo file {name!r} block is free")
+        header = dmk.lread(header_track - 1, header_sector)
+        if header[77:93] != name.ljust(16, b" "):
+            raise SystemExit(f"FAIL: demo file {name!r} header name mismatch")
+        data = dmk.lread(data_track - 1, data_sector)
+        if data[2:2 + len(payload)] != payload:
+            raise SystemExit(f"FAIL: demo file {name!r} data mismatch")
     free_blocks = sum(free(t, s) for t in range(1, dmk.cylinders + 1)
                       for s in range(SECTORS))
-    print(f"GEOS metadata OK: {free_blocks} free blocks, directory {TRACK}/{DIR_SECTOR}")
+    print(f"GEOS metadata OK: {free_blocks} free blocks, "
+          f"{len(GEOS_DEMO_FILES)} demo files in directory {TRACK}/{DIR_SECTOR}")
     return 0
 
 

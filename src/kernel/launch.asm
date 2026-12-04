@@ -11,14 +11,22 @@
 ; loading and restored on return or load failure. GEOS_FILE_SELFTEST keeps the
 ; caller's stack and returns instead of entering MainLoop.
 
-DA_PAGES        EQU 235
+DA_PAGES        EQU 243
 DA_APP_SIZE     EQU GFX_BACK+GFX_BUFFER_SIZE-APP_AREA_BASE
 DA_SHADOW_OFF   EQU DA_APP_SIZE
 DA_PHYS_OFF     EQU DA_SHADOW_OFF+GFX_BUFFER_SIZE
 DA_SPRITE_OFF   EQU DA_PHYS_OFF+80*240
 DA_MOUSE_OFF    EQU DA_SPRITE_OFF+SpriteSnapshotEnd-SpriteData
+DA_KBD_OFF      EQU DA_MOUSE_OFF+MsSnapshotEnd-MouseSnapshotStart
+DA_TEXT_OFF     EQU DA_KBD_OFF+KbdSnapshotEnd-KbdSnapshotStart
+DA_SYSTEM_OFF   EQU DA_TEXT_OFF+PrvCharWidth+1-baselineOffset
+DA_FSSTATE_OFF  EQU DA_SYSTEM_OFF+8
+DA_DISKBUF_OFF  EQU DA_FSSTATE_OFF+FsSnapshotEnd-FsSnapshotStart
+DA_FSBUF_OFF    EQU DA_DISKBUF_OFF+3*256
+DA_DISKSTATE_OFF EQU DA_FSBUF_OFF+4*256
+DA_SNAPSHOT_END EQU DA_DISKSTATE_OFF+DiskSnapshotEnd-DiskSnapshotStart
 
-        IF DA_MOUSE_OFF+MsSnapshotEnd-MsShown > DA_PAGES*256
+        IF DA_SNAPSHOT_END > DA_PAGES*256
         ERROR   desk accessory snapshot exceeds allocation
         ENDIF
 
@@ -83,6 +91,7 @@ StartAppl:
         LD      (GEOS_LAUNCH_ENTRY),HL
         XOR     A
         LD      (GEOS_DA_ACTIVE),A
+        LD      (GEOS_DESKTOP_ACTIVE),A
         INC     A
         LD      (GEOS_LAUNCH_STATE),A
         IFNDEF GEOS_FILE_SELFTEST
@@ -137,6 +146,14 @@ RunDeskAccReturn:
 ; Allocate a private snapshot before the loader can overwrite the caller.
 DaSave:
         ; The loader and restore must not run on the memory being replaced.
+        LD      A,I
+        JP      PO,DaSaveIffOff
+        LD      A,1
+        JR      DaSaveIffReady
+DaSaveIffOff:
+        XOR     A
+DaSaveIffReady:
+        LD      (DaCallerIff),A
         LD      HL,0
         ADD     HL,SP
         LD      A,H
@@ -149,6 +166,10 @@ DaSave:
         LD      (DaBankBase),HL
         LD      A,1
         LD      (GEOS_DA_ACTIVE),A
+        LD      HL,(GEOS_DESKTOP_ENTRY)
+        LD      (DaDesktopEntry),HL
+        LD      A,(GEOS_DESKTOP_ACTIVE)
+        LD      (DaDesktopActive),A
         LD      HL,MOUSEVECTOR
         LD      DE,GEOS_DA_SAVE
         LD      BC,10
@@ -159,6 +180,8 @@ DaSave:
         LD      (GEOS_DA_TYPE),A
         LD      A,(GEOS_LAUNCH_STATE)
         LD      (DaLaunchState),A
+        CALL    DaSaveInput
+        JP      C,DaSaveFailed
         LD      HL,APP_AREA_BASE
         LD      (R0L),HL
         LD      HL,(DaBankBase)
@@ -168,7 +191,7 @@ DaSave:
         XOR     A
         LD      (R3L),A
         CALL    StashRAM
-        JR      C,DaSaveFailed
+        JP      C,DaSaveFailed
         LD      HL,GFX_SHADOW
         LD      (R0L),HL
         LD      HL,(DaBankBase)
@@ -178,10 +201,10 @@ DaSave:
         LD      HL,GFX_BUFFER_SIZE
         LD      (R2L),HL
         CALL    StashRAM
-        JR      C,DaSaveFailed
+        JP      C,DaSaveFailed
         XOR     A
         CALL    DaPhysicalScreen
-        JR      C,DaSaveFailed
+        JP      C,DaSaveFailed
         LD      HL,SpriteData
         LD      (R0L),HL
         LD      HL,(DaBankBase)
@@ -191,16 +214,37 @@ DaSave:
         LD      HL,SpriteSnapshotEnd-SpriteData
         LD      (R2L),HL
         CALL    StashRAM
-        JR      C,DaSaveFailed
-        LD      HL,MsShown
-        LD      (R0L),HL
-        LD      HL,(DaBankBase)
-        LD      DE,DA_MOUSE_OFF
-        ADD     HL,DE
-        LD      (R1L),HL
-        LD      HL,MsSnapshotEnd-MsShown
-        LD      (R2L),HL
-        CALL    StashRAM
+        JP      C,DaSaveFailed
+        LD      HL,baselineOffset
+        LD      DE,DA_TEXT_OFF
+        LD      BC,PrvCharWidth+1-baselineOffset
+        CALL    DaStash
+        JP      C,DaSaveFailed
+        LD      HL,GEOS_PROFILE
+        LD      DE,DA_SYSTEM_OFF
+        LD      BC,8
+        CALL    DaStash
+        JP      C,DaSaveFailed
+        LD      HL,DISK_HDR
+        LD      DE,DA_DISKBUF_OFF
+        LD      BC,3*256
+        CALL    DaStash
+        JP      C,DaSaveFailed
+        LD      HL,FS_BLOCK
+        LD      DE,DA_FSBUF_OFF
+        LD      BC,4*256
+        CALL    DaStash
+        JP      C,DaSaveFailed
+        LD      HL,FsSnapshotStart
+        LD      DE,DA_FSSTATE_OFF
+        LD      BC,FsSnapshotEnd-FsSnapshotStart
+        CALL    DaStash
+        JP      C,DaSaveFailed
+        LD      HL,DiskSnapshotStart
+        LD      DE,DA_DISKSTATE_OFF
+        LD      BC,DiskSnapshotEnd-DiskSnapshotStart
+        CALL    DaStash
+        JP      C,DaSaveFailed
         RET     NC
 DaSaveFailed:
         PUSH    AF
@@ -252,16 +296,46 @@ DaRestore:
         LD      (R2L),HL
         CALL    FetchRAM
         RET     C
-        LD      HL,MsShown
-        LD      (R0L),HL
-        LD      HL,(DaBankBase)
-        LD      DE,DA_MOUSE_OFF
-        ADD     HL,DE
-        LD      (R1L),HL
-        LD      HL,MsSnapshotEnd-MsShown
-        LD      (R2L),HL
-        CALL    FetchRAM
+        LD      HL,baselineOffset
+        LD      DE,DA_TEXT_OFF
+        LD      BC,PrvCharWidth+1-baselineOffset
+        CALL    DaFetch
         RET     C
+        LD      HL,GEOS_PROFILE
+        LD      DE,DA_SYSTEM_OFF
+        LD      BC,8
+        CALL    DaFetch
+        RET     C
+        LD      HL,DISK_HDR
+        LD      DE,DA_DISKBUF_OFF
+        LD      BC,3*256
+        CALL    DaFetch
+        RET     C
+        LD      HL,FS_BLOCK
+        LD      DE,DA_FSBUF_OFF
+        LD      BC,4*256
+        CALL    DaFetch
+        RET     C
+        LD      HL,FsSnapshotStart
+        LD      DE,DA_FSSTATE_OFF
+        LD      BC,FsSnapshotEnd-FsSnapshotStart
+        CALL    DaFetch
+        RET     C
+        LD      HL,DiskSnapshotStart
+        LD      DE,DA_DISKSTATE_OFF
+        LD      BC,DiskSnapshotEnd-DiskSnapshotStart
+        CALL    DaFetch
+        RET     C
+        LD      A,0FFH
+        LD      (DiskFdcCyl),A
+        XOR     A
+        LD      (DiskSpun),A
+        CALL    DaRestoreInput
+        RET     C
+        LD      HL,(DaDesktopEntry)
+        LD      (GEOS_DESKTOP_ENTRY),HL
+        LD      A,(DaDesktopActive)
+        LD      (GEOS_DESKTOP_ACTIVE),A
         LD      HL,GEOS_DA_SAVE
         LD      DE,MOUSEVECTOR
         LD      BC,10
@@ -272,7 +346,109 @@ DaRestore:
         LD      (GEOS_LAUNCH_TYPE),A
         LD      A,(DaLaunchState)
         LD      (GEOS_LAUNCH_STATE),A
-        JP      DaFree
+        CALL    DaFree
+        RET     C
+        LD      A,(DaCallerIff)
+        OR      A
+        CALL    NZ,DaEnableInterrupts
+        RET
+
+; HL=source, DE=snapshot offset, BC=count. Bank 0 is selected on return.
+DaStash:
+        LD      (DaSource),HL
+        LD      (DaCount),BC
+        LD      HL,(DaBankBase)
+        ADD     HL,DE
+        LD      (R1L),HL
+        LD      HL,(DaSource)
+        LD      (R0L),HL
+        LD      HL,(DaCount)
+        LD      (R2L),HL
+        XOR     A
+        LD      (R3L),A
+        JP      StashRAM
+
+; HL=destination, DE=snapshot offset, BC=count.
+DaFetch:
+        LD      (DaSource),HL
+        LD      (DaCount),BC
+        LD      HL,(DaBankBase)
+        ADD     HL,DE
+        LD      (R1L),HL
+        LD      HL,(DaSource)
+        LD      (R0L),HL
+        LD      HL,(DaCount)
+        LD      (R2L),HL
+        XOR     A
+        LD      (R3L),A
+        JP      FetchRAM
+
+; Keep interrupt-owned keyboard and mouse fields coherent while snapshotting.
+DaSaveInput:
+        LD      A,I
+        PUSH    AF
+        DI
+        LD      HL,KbdSnapshotStart
+        LD      DE,DA_KBD_OFF
+        LD      BC,KbdSnapshotEnd-KbdSnapshotStart
+        CALL    DaStash
+        JR      C,DaSaveInputError
+        LD      HL,MouseSnapshotStart
+        LD      DE,DA_MOUSE_OFF
+        LD      BC,MsSnapshotEnd-MouseSnapshotStart
+        CALL    DaStash
+        JR      C,DaSaveInputError
+        POP     AF
+        JP      PO,DaSaveInputDone
+        EI
+DaSaveInputDone:
+        OR      A
+        RET
+DaSaveInputError:
+        LD      (DaFailureCode),A
+        POP     AF
+        JP      PO,DaSaveInputFailed
+        EI
+DaSaveInputFailed:
+        LD      A,(DaFailureCode)
+        SCF
+        RET
+
+DaRestoreInput:
+        LD      A,(DaCallerIff)
+        LD      (DaFailureIff),A
+        DI
+        LD      HL,KbdSnapshotStart
+        LD      DE,DA_KBD_OFF
+        LD      BC,KbdSnapshotEnd-KbdSnapshotStart
+        CALL    DaFetch
+        JR      C,DaRestoreInputError
+        LD      HL,MouseSnapshotStart
+        LD      DE,DA_MOUSE_OFF
+        LD      BC,MsSnapshotEnd-MouseSnapshotStart
+        CALL    DaFetch
+        JR      C,DaRestoreInputError
+        LD      A,(DaFailureIff)
+        OR      A
+        JR      Z,DaRestoreInputDone
+        EI
+DaRestoreInputDone:
+        OR      A
+        RET
+DaRestoreInputError:
+        LD      (DaFailureCode),A
+        LD      A,(DaFailureIff)
+        OR      A
+        JR      Z,DaRestoreInputFailed
+        EI
+DaRestoreInputFailed:
+        LD      A,(DaFailureCode)
+        SCF
+        RET
+
+DaEnableInterrupts:
+        EI
+        RET
 
 DaFree:
         LD      HL,(DaBankBase)
@@ -359,9 +535,16 @@ DaRowTransfer:
 
 DaBankBase:    DW 0
 DaScreenBank:  DW 0
+DaSource:      DW 0
+DaCount:       DW 0
 DaRow:         DB 0
 DaScreenOp:    DB 0
 DaLaunchState: DB 0
+DaCallerIff:   DB 0
+DaFailureCode: DB 0
+DaFailureIff:  DB 0
+DaDesktopEntry: DW 0
+DaDesktopActive: DB 0
 
 ; HL = entry: carry set with FS_ERR_RANGE unless inside the application area.
 LaunchCheckTarget:

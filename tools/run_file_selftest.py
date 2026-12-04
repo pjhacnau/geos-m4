@@ -51,6 +51,9 @@ def install_files(disk_path):
     directory[34:66] = directory_entry(b"VLIRTEST", (TRACK, 7), (TRACK, 9), 1, 254)
     directory[66:98] = directory_entry(b"APPTEST", (TRACK, 12), (TRACK, 11), 0, 5, 6)
     directory[98:130] = directory_entry(b"DACTEST", (TRACK, 14), (TRACK, 13), 0, 5, 5)
+    directory[130:162] = directory_entry(b"FILE5", (TRACK, 0), (TRACK, 0), 0, 0)
+    directory[162:194] = directory_entry(b"FILE6", (TRACK, 0), (TRACK, 0), 0, 0)
+    directory[194:226] = directory_entry(b"FILE7", (TRACK, 0), (TRACK, 0), 0, 0)
     dmk.lwrite(CYLINDER, 3, bytes(directory))
 
     seq_payload = bytes((0x25 + 3 * i) & 0xFF for i in range(254))
@@ -71,9 +74,53 @@ def install_files(disk_path):
     dmk.lwrite(CYLINDER, 9, file_header(b"VLIRTEST", 1, 0x0600, 0x06FD))
     app_code = bytes((0x3E, 0xA1, 0x32, 0xD9, 0x84, 0xC9)) + bytes(248)
     desk_code = bytearray((0x21, 0xEF, 0xBE, 0x22, 0xA1, 0x84))
-    for address in (0x0400, 0x5FFF, 0x6000, 0x7F3F, 0x9000, 0xAF3F,
-                    int(symbol("SpriteData"), 16), int(symbol("MsSave"), 16)):
-        desk_code.extend((0x3E, 0xCC, 0x32, address & 0xFF, address >> 8))
+    snapshot_probes = (
+        "KbdQueHead", "KbdQueue", "KbdCaps", "KbdRepKey",
+        "MsOwner", "MsAccDX", "MouseBtnState", "MsPress", "MsPX", "MsPY",
+        "MsShown", "MsSave",
+        "baselineOffset", "currentMode", "leftMargin", "rightMargin",
+        "StringFaultVec",
+        "DISK_HDR", "DISK_BAM1", "DISK_BAM2", "DiskOp",
+        "FS_BLOCK", "FS_HEADER", "FS_ENTRY", "FS_CHAIN", "FsScanTrack",
+        "FsDirSector", "FsRemaining", "FsReadDest", "FsReadUnlimited",
+        "SpriteData",
+    )
+    workspace_symbols = {
+        "baselineOffset": 0x84C0,
+        "currentMode": 0x84C8,
+        "leftMargin": 0x84CB,
+        "rightMargin": 0x84CD,
+        "StringFaultVec": 0x84CF,
+        "DISK_HDR": 0x8600,
+        "DISK_BAM1": 0x8700,
+        "DISK_BAM2": 0x8800,
+        "FS_BLOCK": 0x8C00,
+        "FS_HEADER": 0x8D00,
+        "FS_ENTRY": 0x8E00,
+        "FS_CHAIN": 0x8F00,
+        "FsScanTrack": 0x84E9,
+        "FsDirSector": 0x84EC,
+        "FsRemaining": 0x84EF,
+        "FsReadDest": 0x84F3,
+        "FsReadUnlimited": 0x84F9,
+    }
+    probe_addresses = [
+        workspace_symbols[name] if name in workspace_symbols
+        else int(symbol(name), 16)
+        for name in snapshot_probes
+    ]
+    probe_table = 0x0D00 + len(desk_code) + 17
+    after_table = probe_table + 2 * len(probe_addresses)
+    desk_code.extend((
+        0x3E, 0xCC,                         # LD A,$CC
+        0x21, probe_table & 0xFF, probe_table >> 8,  # LD HL,table
+        0x06, len(probe_addresses),         # LD B,count
+        0x5E, 0x23, 0x56, 0x23, 0x12,      # write one byte through each address
+        0x10, 0xF9,                         # DJNZ loop
+        0xC3, after_table & 0xFF, after_table >> 8,
+    ))
+    desk_code.extend(b"".join(address.to_bytes(2, "little")
+                              for address in probe_addresses))
     # Overwrite the corners, an interior byte, and a visible pointer byte.
     desk_code.extend((0x3E, 0, 0xD3, 0x80, 0xD3, 0x81,
                       0x3E, 0xCC, 0xD3, 0x82,
@@ -119,25 +166,57 @@ def main():
             if "Stopped at" not in read_until(proc, "Stopped at", 180):
                 raise RuntimeError("GEOS did not reach GEOSResetHandle")
             result = dump(proc, send, "84d2", 1)[0]
+            if result:
+                print(f"file failure: check={dump(proc, send, symbol('FsTestCheck'), 1)[0]} "
+                      f"error={dump(proc, send, '8494', 1)[0]}")
             seq = dump(proc, send, "0400", 5)
             seq_boundary = dump(proc, send, "04fe", 4)
             vlir = dump(proc, send, "0700", 2)
             vlir_end = dump(proc, send, "07fd", 1)
             overlay = dump(proc, send, "0800", 2)
             header = dump(proc, send, "8d44", 9)
+            send(f"break {symbol('DesktopDrawn')}")
+            send("cont")
+            if "Stopped at" not in read_until(proc, "Stopped at", 180):
+                raise RuntimeError("GEOS did not finish drawing the desktop")
+            send(f"break {symbol('DesktopInputSelfTestDone')}")
+            send("cont")
+            if "Stopped at" not in read_until(proc, "Stopped at", 180):
+                raise RuntimeError("desktop input self-test did not complete")
+            desktop_count = dump(proc, send, symbol("DesktopCount"), 1)[0]
+            desktop_overflow = dump(proc, send, symbol("DesktopOverflow"), 1)[0]
+            desktop_drawn = dump(proc, send, symbol("DesktopDrawnFlag"), 1)[0]
+            desktop_selection = dump(proc, send, symbol("DesktopSelection"), 1)[0]
+            input_result = dump(proc, send, symbol("DesktopInputTestResult"), 1)[0]
+            desktop_items = int(symbol("DesktopItems"), 16)
+            first_item = (dump(proc, send, f"{desktop_items:04x}", 16) +
+                          dump(proc, send, f"{desktop_items + 16:04x}", 16))
+            sixth_address = desktop_items + 5 * 32
+            sixth_item = (dump(proc, send, f"{sixth_address:04x}", 16) +
+                          dump(proc, send, f"{sixth_address + 16:04x}", 16))
+            app_type = dump(proc, send, f"{desktop_items + 2 * 32 + 22:04x}", 1)[0]
+            desk_acc_type = dump(proc, send, f"{desktop_items + 3 * 32 + 22:04x}", 1)[0]
             expected_seq = bytes((0x25 + 3 * i) & 0xFF for i in range(5))
             expected_boundary = bytes((0x25 + 3 * i) & 0xFF for i in range(254, 258))
             expected_vlir = bytes((0xB0, 0xB7))
             expected_overlay = bytes((0x3C, 0x43))
             print(f"file_selftest={result} sequential={seq.hex()} "
                   f"boundary={seq_boundary.hex()} vlir={vlir.hex()}/{vlir_end.hex()} "
-                  f"overlay={overlay.hex()} "
-                  f"header={header.hex()}")
+                  f"overlay={overlay.hex()} header={header.hex()} "
+                  f"desktop={desktop_count}/{desktop_overflow}/{desktop_drawn} "
+                  f"selection={desktop_selection} input={input_result} "
+                  f"types={app_type}/{desk_acc_type} "
+                  f"items={first_item[3:19]!r}/{sixth_item[3:19]!r}")
             ok = (result == 0 and seq == expected_seq and
                   seq_boundary == expected_boundary and vlir == expected_vlir and
                   vlir_end == bytes(((0xB0 + 7 * 253) & 0xFF,)) and
                   overlay == expected_overlay and
-                  header == bytes((0x83, 0, 0, 0, 0x0D, 5, 0x0D, 0, 0x0D)))
+                  header == bytes((0x83, 0, 0, 0, 0x0C, 5, 0x0C, 0, 0x0C)) and
+                  desktop_count == 6 and desktop_overflow == 1 and
+                  desktop_drawn == 1 and desktop_selection == 0 and
+                  input_result == 0 and first_item[3:19] == b"SEQTEST         " and
+                  sixth_item[3:19] == b"FILE6           " and
+                  app_type == 6 and desk_acc_type == 5)
             print("PASS" if ok else "FAIL")
             return 0 if ok else 1
         finally:

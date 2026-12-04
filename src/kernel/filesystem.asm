@@ -1,8 +1,8 @@
 ; GEOS filesystem services above the standalone block driver.
 ;
 ; The cached BAM uses five bytes per logical track.  A set bit means free,
-; matching the image builder.  Directory blocks use the GEOS two-byte next
-; block link and eight 32-byte entries.
+; matching the image builder. Directory blocks contain a two-byte link and
+; eight 30-byte entries at 32-byte intervals.
 ;
 ; Service conventions:
 ;   FindBAMBit: R1L/R1H = track/sector; A=0 free, A=1 used.
@@ -10,7 +10,8 @@
 ;   BlkAlloc: R2L = number of blocks (only one is currently supported);
 ;             returns the allocated block in R1L/R1H.
 ;   NxtBlkAlloc: continues the scan after R1L/R1H and returns the next block.
-;   Get1stDirEntry/GetNextDirEntry: R5 points at FS_ENTRY on success.
+;   Get1stDirEntry/GetNextDirEntry: R5 points at FS_ENTRY on success;
+;     carry with FS_ERR_FILE_NOT_FOUND at end, or the ReadBlock error.
 ;   FindFile: R0 points to a 16-byte padded name; R5 points at the entry.
 ;   ReadFile/WriteFile: R1 = first block, R7 = buffer, R2 = byte count.
 ;   FollowChain: R1 = first block, R3 = word array for track/sector pairs.
@@ -20,6 +21,21 @@ FS_ERR_BAD_BAM       EQU 6
 FS_ERR_FULL_DIR      EQU 4
 FS_ERR_FILE_NOT_FOUND EQU 5
 FS_ERR_EOF           EQU 11
+
+FsInit:
+        LD      HL,FsSnapshotStart
+        LD      DE,FsSnapshotStart+1
+        LD      BC,FsSnapshotEnd-FsSnapshotStart-1
+        XOR     A
+        LD      (HL),A
+        LDIR
+        LD      A,1
+        LD      (FsScanTrack),A
+        LD      A,FS_DIR_TRACK
+        LD      (FsDirTrack),A
+        LD      A,FS_DIR_FIRST
+        LD      (FsDirSector),A
+        RET
 
 FsBamAddress:
         LD      A,(R1L)
@@ -175,6 +191,8 @@ FsAdvance:
         RET
 
 Get1stDirEntry:
+        CALL    FsRequireDisk
+        RET     C
         LD      A,FS_DIR_TRACK
         LD      (FsDirTrack),A
         LD      A,FS_DIR_FIRST
@@ -182,10 +200,12 @@ Get1stDirEntry:
         XOR     A
         LD      (FsDirIndex),A
         CALL    FsLoadDir
-        JR      C,FsDirFail
+        RET     C
         JP      FsFindLiveEntry
 
 GetNextDirEntry:
+        CALL    FsRequireDisk
+        RET     C
         LD      A,(FsDirIndex)
         INC     A
         LD      (FsDirIndex),A
@@ -193,16 +213,15 @@ GetNextDirEntry:
         JR      C,FsFindLiveEntry
         LD      A,(FS_BLOCK)
         LD      (FsDirTrack),A
+        OR      A
+        JR      Z,FsDirFail
         LD      A,(FS_BLOCK+1)
         LD      (FsDirSector),A
-        OR      A
-        JR      NZ,FsNextDirBlock
-        JR      FsDirFail
 FsNextDirBlock:
         XOR     A
         LD      (FsDirIndex),A
         CALL    FsLoadDir
-        JR      C,FsDirFail
+        RET     C
         JP      FsFindLiveEntry
 
 FsFindLiveEntry:
@@ -219,8 +238,12 @@ FsFindLiveEntry:
         LD      DE,FS_BLOCK+2
         ADD     HL,DE
         LD      DE,FS_ENTRY
-        LD      BC,FS_ENTRY_SIZE
+        LD      BC,30
         LDIR
+        XOR     A
+        LD      (DE),A
+        INC     DE
+        LD      (DE),A
         LD      A,(FS_ENTRY)
         OR      A
         JR      Z,FsSkipEntry
@@ -235,6 +258,18 @@ FsDirFail:
         SCF
         RET
 
+FsRequireDisk:
+        LD      A,(GEOS_DISK_STATE)
+        OR      A
+        RET     NZ
+        LD      A,(GEOS_DISK_ERROR)
+        OR      A
+        JR      NZ,FsDiskUnavailable
+        LD      A,DERR_DEV_NOTFOUND
+FsDiskUnavailable:
+        SCF
+        RET
+
 FsLoadDir:
         LD      HL,FS_BLOCK
         LD      (R4L),HL
@@ -246,7 +281,7 @@ FsLoadDir:
 
 FindFile:
         CALL    Get1stDirEntry
-        JR      C,FsFileMissing
+        RET     C
 FsCompareName:
         LD      HL,FS_ENTRY+OFF_FNAME
         LD      DE,(R0L)
@@ -265,9 +300,6 @@ FsNameLoop:
 FsTryNextFile:
         CALL    GetNextDirEntry
         JR      NC,FsCompareName
-FsFileMissing:
-        LD      A,FS_ERR_FILE_NOT_FOUND
-        SCF
         RET
 
 FollowChain:
@@ -641,6 +673,8 @@ FsLoadSelfTest:
         LD      A,(GEOS_ERROR_CODE)
         CP      FS_ERR_OUT_RECORDS
         JP      NZ,FsTestInvalidError
+        LD      A,21
+        LD      (FsTestStep),A
         LD      HL,FsTestAppName
         LD      (R0L),HL
         CALL    FindFile
@@ -673,6 +707,8 @@ FsLoadSelfTest:
         JP      NZ,FsTestLaunchError
 
         LD      HL,FsTestDeskName
+        LD      A,7
+        LD      (FsTestStep),A
         LD      (R0L),HL
         CALL    FindFile
         JP      C,FsTestFindError
@@ -710,6 +746,8 @@ FsLoadSelfTest:
         JP      C,FsTestDeskLaunchError
 
         ; Reserve three pages so the snapshot starts at a nonzero bank offset.
+        LD      A,10
+        LD      (FsTestStep),A
         LD      B,3
         CALL    AllocRAM
         JP      C,FsTestDeskLaunchError
@@ -769,9 +807,11 @@ FsLoadSelfTest:
         LD      (FsTestCursorPixel),A
         LD      HL,01234H
         LD      (MOUSEVECTOR),HL
+        CALL    FsTestCaptureProbes
 
         ; Fail after one data block has overwritten the caller's code.
         LD      A,17
+        LD      (FsTestStep),A
         LD      (FS_ENTRY+OFF_DE_TR_SC+1),A
         CALL    0D80H
         JP      NC,FsTestDeskLaunchError
@@ -783,6 +823,7 @@ FsLoadSelfTest:
         CALL    FsTestDaCheck
         JP      C,FsTestDeskLaunchError
         LD      A,14
+        LD      (FsTestStep),A
         LD      (FS_ENTRY+OFF_DE_TR_SC+1),A
         LD      A,15
         LD      (FS_ENTRY+OFF_GHDR_PTR+1),A
@@ -793,11 +834,16 @@ FsLoadSelfTest:
         CALL    FsTestDaCheck
         JP      C,FsTestDeskLaunchError
         LD      A,13
+        LD      (FsTestStep),A
         LD      (FS_ENTRY+OFF_GHDR_PTR+1),A
         CALL    0D80H
         JP      C,FsTestDeskLaunchError
+        LD      A,15
+        LD      (FsTestStep),A
         CALL    FsTestDaCheck
         JP      C,FsTestDeskLaunchError
+        LD      A,16
+        LD      (FsTestStep),A
         CALL    MouseHide
         LD      A,40
         OUT     (PORT_GFX_X),A
@@ -807,6 +853,8 @@ FsLoadSelfTest:
         LD      HL,FsTestMsSaved
         CP      (HL)
         JP      NZ,FsTestDeskLaunchError
+        LD      A,17
+        LD      (FsTestStep),A
         LD      A,(GEOS_LAUNCHTEST)
         CP      0A2H
         JP      NZ,FsTestDeskLaunchError
@@ -816,6 +864,8 @@ FsLoadSelfTest:
         LD      A,(GEOS_LAUNCH_STATE)
         CP      1
         JP      NZ,FsTestDeskLaunchError
+        LD      A,18
+        LD      (FsTestStep),A
         LD      A,(GEOS_DA_ACTIVE)
         OR      A
         JP      NZ,FsTestDeskLaunchError
@@ -863,6 +913,8 @@ FsLoadSelfTest:
         LD      A,(GEOS_ERROR_CODE)
         CP      FS_ERR_BAD_TYPE
         JP      NZ,FsTestInvalidLaunchError
+        LD      A,22
+        LD      (FsTestStep),A
         CALL    EnterDesktop
         JP      C,FsTestInvalidLaunchError
         LD      A,(GEOS_DESKTOP_ACTIVE)
@@ -876,6 +928,8 @@ FsLoadSelfTest:
         OR      A
         SBC     HL,DE
         JP      NZ,FsTestInvalidLaunchError
+        LD      A,23
+        LD      (FsTestStep),A
         XOR     A
         LD      (GEOS_DESKTOP_ENTRY),A
         LD      (GEOS_DESKTOP_ENTRY+1),A
@@ -884,6 +938,8 @@ FsLoadSelfTest:
         LD      A,(GEOS_ERROR_CODE)
         CP      FS_ERR_NO_DESKTOP
         JP      NZ,FsTestInvalidLaunchError
+        LD      A,24
+        LD      (FsTestStep),A
         LD      HL,DesktopEntry
         LD      (GEOS_DESKTOP_ENTRY),HL
         XOR     A
@@ -908,59 +964,73 @@ FsTestLaunchError:
         LD      A,6
         JR      FsTestDone
 FsTestDeskLaunchError:
-        LD      A,7
+        LD      A,(FsTestStep)
         JR      FsTestDone
 FsTestInvalidLaunchError:
-        LD      A,8
+        LD      A,(FsTestStep)
 FsTestDone:
         LD      (GEOS_FILETEST),A
         RET
 FsTestDaCheck:
+        LD      A,1
+        LD      (FsTestCheck),A
         LD      HL,FsTestDaCaller
         LD      DE,0D80H
         LD      B,FsTestDaCallerEnd-FsTestDaCaller
 FsTestDaCodeLoop:
         LD      A,(DE)
         CP      (HL)
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
         INC     HL
         INC     DE
         DJNZ    FsTestDaCodeLoop
         LD      A,(0400H)
         CP      025H
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
+        LD      A,2
+        LD      (FsTestCheck),A
         LD      A,(05FFFH)
         CP      061H
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
         LD      A,(GFX_BACK)
         CP      062H
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
+        LD      A,3
+        LD      (FsTestCheck),A
         LD      A,(GFX_BACK+GFX_BUFFER_SIZE-1)
         CP      063H
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
         LD      A,(GFX_SHADOW)
         CP      064H
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
+        LD      A,4
+        LD      (FsTestCheck),A
         LD      A,(GFX_SHADOW+GFX_BUFFER_SIZE-1)
         CP      065H
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
         LD      A,(SpriteData)
         CP      066H
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
+        LD      A,5
+        LD      (FsTestCheck),A
         LD      A,(MsSave)
         LD      HL,FsTestMsSaved
         CP      (HL)
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
         LD      A,(MsShown)
         CP      1
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
+        LD      A,6
+        LD      (FsTestCheck),A
         LD      A,37
         OUT     (PORT_GFX_X),A
         LD      A,119
         OUT     (PORT_GFX_Y),A
         IN      A,(PORT_GFX_DATA)
         CP      069H
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
+        LD      A,7
+        LD      (FsTestCheck),A
         LD      A,40
         OUT     (PORT_GFX_X),A
         LD      A,120
@@ -968,25 +1038,76 @@ FsTestDaCodeLoop:
         IN      A,(PORT_GFX_DATA)
         LD      HL,FsTestCursorPixel
         CP      (HL)
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
         XOR     A
         OUT     (PORT_GFX_X),A
         OUT     (PORT_GFX_Y),A
         IN      A,(PORT_GFX_DATA)
         CP      03AH
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
         LD      A,79
         OUT     (PORT_GFX_X),A
         LD      A,239
         OUT     (PORT_GFX_Y),A
         IN      A,(PORT_GFX_DATA)
         CP      03BH
-        JR      NZ,FsTestDaBad
+        JP      NZ,FsTestDaBad
+        LD      A,8
+        LD      (FsTestCheck),A
+        CALL    FsTestCompareProbes
+        RET     C
+        LD      A,9
+        LD      (FsTestCheck),A
+        LD      A,(DiskFdcCyl)
+        CP      0FFH
+        JP      NZ,FsTestDaBad
+        LD      A,(DiskSpun)
+        OR      A
+        JP      NZ,FsTestDaBad
         XOR     A
         RET
 FsTestDaBad:
+        LD      A,(FsTestCheck)
+        LD      (GEOS_ERROR_CODE),A
         SCF
         RET
+FsTestCaptureProbes:
+        LD      HL,FsTestProbeList
+        LD      IX,FsTestProbeExpected
+        LD      B,FsTestProbeCount
+FsTestCaptureProbeLoop:
+        PUSH    BC
+        LD      E,(HL)
+        INC     HL
+        LD      D,(HL)
+        INC     HL
+        LD      A,(DE)
+        LD      (IX+0),A
+        INC     IX
+        POP     BC
+        DJNZ    FsTestCaptureProbeLoop
+        RET
+FsTestCompareProbes:
+        LD      HL,FsTestProbeList
+        LD      IX,FsTestProbeExpected
+        LD      B,FsTestProbeCount
+FsTestCompareProbeLoop:
+        PUSH    BC
+        LD      E,(HL)
+        INC     HL
+        LD      D,(HL)
+        INC     HL
+        LD      A,(DE)
+        CP      (IX+0)
+        JP      NZ,FsTestCompareProbeBad
+        INC     IX
+        POP     BC
+        DJNZ    FsTestCompareProbeLoop
+        OR      A
+        RET
+FsTestCompareProbeBad:
+        POP     BC
+        JP      FsTestDaBad
 FsTestDaCaller:
         CALL    LdDeskAcc
         RET
@@ -999,6 +1120,21 @@ FsTestMsSaved:
         DB      0
 FsTestCursorPixel:
         DB      0
+FsTestStep:
+        DB      7
+FsTestCheck:
+        DB      0
+FsTestProbeCount EQU 31
+FsTestProbeList:
+        DW      KbdQueHead,KbdQueue,KbdCaps,KbdRepKey
+        DW      MsOwner,MsAccDX,MouseBtnState,MsPress,MsPX,MsPY
+        DW      MsShown,MsSave
+        DW      baselineOffset,currentMode,leftMargin,rightMargin,StringFaultVec
+        DW      DISK_HDR,DISK_BAM1,DISK_BAM2,DiskOp
+        DW      FS_BLOCK,FS_HEADER,FS_ENTRY,FS_CHAIN,FsScanTrack,FsDirSector
+        DW      FsRemaining,FsReadDest,FsReadUnlimited,SpriteData
+FsTestProbeExpected:
+        DS      FsTestProbeCount
 FsTestSeqName:
         DB      "SEQTEST         "
 FsTestVlirName:
@@ -1121,16 +1257,18 @@ FsFreeChainDE:
         LD      D,A
         JR      FsFreeChainDE
 
-FsScanTrack:  DB 1
-FsScanSector: DB 0
-FsDirTrack: DB FS_DIR_TRACK
-FsDirSector: DB FS_DIR_FIRST
-FsDirIndex: DB 0
-FsChainCount: DB 0
-FsRemaining: DW 0
-FsReadTS: DW 0
-FsReadDest: DW 0
-FsReadLimit: DW 0
-FsCopyCount: DW 0
-FsReadUnlimited: DB 0
-FsReadLimited: DB 0
+FsSnapshotStart  EQU GEOS_FS_STATE
+FsScanTrack      EQU GEOS_FS_STATE
+FsScanSector     EQU FsScanTrack+1
+FsDirTrack       EQU FsScanTrack+2
+FsDirSector      EQU FsScanTrack+3
+FsDirIndex       EQU FsScanTrack+4
+FsChainCount     EQU FsScanTrack+5
+FsRemaining      EQU FsScanTrack+6
+FsReadTS         EQU FsScanTrack+8
+FsReadDest       EQU FsScanTrack+10
+FsReadLimit      EQU FsScanTrack+12
+FsCopyCount      EQU FsScanTrack+14
+FsReadUnlimited  EQU FsScanTrack+16
+FsReadLimited    EQU FsScanTrack+17
+FsSnapshotEnd    EQU FsScanTrack+18

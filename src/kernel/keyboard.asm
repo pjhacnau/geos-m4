@@ -337,6 +337,7 @@ KbdShift:
         DB      0,0,0,0,02H,04H,06H,0
 
 ; State (common memory).
+KbdSnapshotStart:
 KbdRaw:         DS      8               ; last sample
 KbdStable:      DS      8               ; debounced image
 KbdCur:         DS      8               ; current sample
@@ -349,6 +350,7 @@ KbdRepKey:      DB      0FFH
 KbdRepDue:      DB      0
 KbdKeyIdx:      DB      0
 PressFlag:      DB      0               ; bit 7: key queue not empty
+KbdSnapshotEnd:
 
         IFDEF KBD_SELFTEST
 ; Drive the scanner with injected matrix samples (KBD_SELFTEST disables the

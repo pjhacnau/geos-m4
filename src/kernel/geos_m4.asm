@@ -33,12 +33,16 @@ CrossDeviceInit:
         JR      C,InitFailure
         CALL    InstallVectors
         CALL    InitWorkspace
+        CALL    FsInit
         CALL    KbdInit
         CALL    MouseInit
         CALL    InitGraphics
         JR      C,InitFailure
         CALL    TextInit
         CALL    OpenDisk
+        IFDEF DIRECTORY_SELFTEST
+        CALL    DirectorySelfTest
+        ENDIF
         IFDEF GEOS_FILE_SELFTEST
         CALL    FsLoadSelfTest
         ENDIF
@@ -67,6 +71,9 @@ CrossDeviceInit:
         LD      A,01H
         LD      (GEOS_INIT_STATE),A
         EI
+        IFDEF PRODUCTION_LAUNCH_SELFTEST
+        JP      ProductionLaunchSelfTest
+        ENDIF
         JP      GEOSResetHandle
 
 InitFailure:
@@ -146,11 +153,18 @@ InitWorkspace:
         LD      (GEOS_DESKTOP_ENTRY),HL
         XOR     A
         LD      (GEOS_DESKTOP_ACTIVE),A
+        LD      (DesktopRestoreSelection),A
         RET
 
 GEOSResetHandle:
         CALL    FirstInit
+        IFDEF DESKTOP_SELFTEST
+        CALL    DesktopEntry
+        CALL    DesktopSelectionSelfTest
         JP      MainLoop
+        ELSE
+        JP      DesktopEntry
+        ENDIF
 
 FirstInit:
         LD      A,01H
@@ -264,6 +278,51 @@ SetNewMode:
         INCLUDE "filesystem.asm"
         INCLUDE "launch.asm"
         INCLUDE "desktop.asm"
+        IFDEF DIRECTORY_SELFTEST
+DirectorySelfTest:
+        LD      HL,0A55AH
+        LD      (FS_HEADER),HL
+        LD      HL,DirectoryTestName
+        LD      (R0L),HL
+        CALL    FindFile
+        LD      (DirectoryTestResult),A
+        LD      A,0
+        ADC     A,0
+        LD      (DirectoryTestCarry),A
+        LD      HL,(FS_ENTRY+30)
+        LD      (DirectoryTestTail),HL
+        RET
+DirectoryTestName:   DB "MISSING FILE    "
+DirectoryTestResult: DB 0
+DirectoryTestCarry:  DB 0
+DirectoryTestTail:   DW 0
+        ENDIF
+        IFDEF DESKTOP_LAUNCH_SELFTEST
+        INCLUDE "desktop_launch_test.asm"
+        ENDIF
+
+        IFDEF PRODUCTION_LAUNCH_SELFTEST
+ProductionLaunchSelfTest:
+        LD      HL,ProductionLaunchAppName
+        LD      (R0L),HL
+        CALL    FindFile
+        JP      C,ProductionLaunchMissing
+        LD      HL,FS_ENTRY
+        LD      (R9L),HL
+        JP      LdApplic
+ProductionLaunchMissing:
+        LD      A,0EEH
+        LD      (ProdLaunchEntered),A
+        JP      MainLoop
+ProductionLaunchAppName:
+        DB      "APPTEST         "
+ProdLaunchStack:
+        DW      0
+ProdLaunchIff:
+        DB      0FFH
+ProdLaunchEntered:
+        DB      0
+        ENDIF
 
 
 
