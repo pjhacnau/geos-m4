@@ -115,6 +115,9 @@ MainLoopPoll:
         IFDEF DESKTOP_LAUNCH_SELFTEST
         CALL    DesktopLaunchTestPoll
         ENDIF
+        IFDEF LOADABLE_DESKTOP_SELFTEST
+        CALL    DesktopLoadTestPoll
+        ENDIF
         LD      A,(IrqPending)
         OR      A
         JR      Z,MainLoopKeys

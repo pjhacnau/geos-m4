@@ -27,9 +27,9 @@ LISTING = Path("build/geos-m4.lst")
 
 def symbol(name):
     for line in LISTING.read_text().splitlines():
-        m = re.match(rf"{name}\s+([0-9A-F]{{4}})\b", line)
+        m = re.match(rf"{name}\s+([0-9A-F]{{1,4}})\b", line)
         if m:
-            return m.group(1).lower()
+            return m.group(1).lower().zfill(4)
     raise SystemExit(f"{name} not found in {LISTING}")
 
 

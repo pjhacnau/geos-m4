@@ -24,7 +24,12 @@ DA_FSSTATE_OFF  EQU DA_SYSTEM_OFF+8
 DA_DISKBUF_OFF  EQU DA_FSSTATE_OFF+FsSnapshotEnd-FsSnapshotStart
 DA_FSBUF_OFF    EQU DA_DISKBUF_OFF+3*256
 DA_DISKSTATE_OFF EQU DA_FSBUF_OFF+4*256
+        IFDEF DESKTOP_IMAGE_BUILD
+DA_DESKTOP_OFF  EQU DA_DISKSTATE_OFF+DiskSnapshotEnd-DiskSnapshotStart
+DA_SNAPSHOT_END EQU DA_DESKTOP_OFF+DesktopManagerSnapshotEnd-DesktopManagerSnapshot
+        ELSE
 DA_SNAPSHOT_END EQU DA_DISKSTATE_OFF+DiskSnapshotEnd-DiskSnapshotStart
+        ENDIF
 
         IF DA_SNAPSHOT_END > DA_PAGES*256
         ERROR   desk accessory snapshot exceeds allocation
@@ -245,6 +250,13 @@ DaSaveIffReady:
         LD      BC,DiskSnapshotEnd-DiskSnapshotStart
         CALL    DaStash
         JP      C,DaSaveFailed
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      HL,DesktopManagerSnapshot
+        LD      DE,DA_DESKTOP_OFF
+        LD      BC,DesktopManagerSnapshotEnd-DesktopManagerSnapshot
+        CALL    DaStash
+        JP      C,DaSaveFailed
+        ENDIF
         RET     NC
 DaSaveFailed:
         PUSH    AF
@@ -326,6 +338,13 @@ DaRestore:
         LD      BC,DiskSnapshotEnd-DiskSnapshotStart
         CALL    DaFetch
         RET     C
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      HL,DesktopManagerSnapshot
+        LD      DE,DA_DESKTOP_OFF
+        LD      BC,DesktopManagerSnapshotEnd-DesktopManagerSnapshot
+        CALL    DaFetch
+        RET     C
+        ENDIF
         LD      A,0FFH
         LD      (DiskFdcCyl),A
         XOR     A

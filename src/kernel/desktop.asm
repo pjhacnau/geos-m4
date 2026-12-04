@@ -25,6 +25,18 @@ DesktopEntry:
         LD      (DesktopCount),A
         LD      (DesktopOverflow),A
         LD      (DesktopDrawnFlag),A
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      A,(DesktopPendingError)
+        OR      A
+        JR      Z,DesktopNoPendingError
+        LD      (DesktopError),A
+        LD      (GEOS_ERROR_CODE),A
+        LD      A,2
+        LD      (DesktopErrorKind),A
+        XOR     A
+        LD      (DesktopPendingError),A
+DesktopNoPendingError:
+        ENDIF
         CALL    DesktopLoadItems
         LD      A,0FFH
         LD      (DesktopSelection),A
@@ -44,6 +56,9 @@ DesktopNoInitialSelection:
         LD      (GEOS_DESKTOP_ACTIVE),A
         OR      A
 DesktopDrawn:
+        IFDEF LOADABLE_DESKTOP_SELFTEST
+        JP      DesktopLoadTestDispatch
+        ENDIF
         IFDEF DESKTOP_SELFTEST
         RET
         ELSE
@@ -69,6 +84,15 @@ DesktopLoadDirectory:
         CALL    Get1stDirEntry
         JR      C,DesktopLoadEnd
 DesktopLoadNext:
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      A,(FS_ENTRY+OFF_GFILE_TYPE)
+        CP      FILETYPE_DESKTOP_SYSTEM
+        JR      NZ,DesktopVisibleItem
+        CALL    GetNextDirEntry
+        JR      NC,DesktopLoadNext
+        JR      DesktopLoadEnd
+DesktopVisibleItem:
+        ENDIF
         LD      A,(DesktopCount)
         CP      DESKTOP_MAX_ITEMS
         JR      NC,DesktopLoadOverflow
@@ -483,6 +507,9 @@ DesktopActivateApplication:
         LD      (DesktopRestoreSelection),A
         XOR     A
         LD      (GEOS_DESKTOP_ACTIVE),A
+        IFDEF DESKTOP_IMAGE_BUILD
+        JP      DesktopStartApplication
+        ELSE
         CALL    LdApplic
         JR      C,DesktopApplicationError
         ; GEOS_FILE_SELFTEST uses a returning StartAppl.
@@ -496,6 +523,7 @@ DesktopApplicationError:
         LD      (GEOS_LAUNCH_STATE),A
         LD      (GEOS_LAUNCH_TYPE),A
         POP     AF
+        ENDIF
 DesktopActivateError:
         PUSH    AF
         LD      A,2
@@ -785,8 +813,10 @@ DesktopSelection:   DB 0FFH
 DesktopError:       DB 0
 DesktopErrorKind:   DB 0
 DesktopDiskError:   DB 0
+        IFNDEF DESKTOP_IMAGE_BUILD
 DesktopRestoreSelection: DB 0
 DesktopSavedName:   DS DESKTOP_NAME_SIZE
+        ENDIF
 DesktopClickValid:  DB 0
 DesktopClickReleased: DB 0
 DesktopClickItem:   DB 0

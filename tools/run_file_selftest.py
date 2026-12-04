@@ -44,7 +44,7 @@ def directory_entry(name, data_ts, header_ts, structure, size, file_type=0):
     return data
 
 
-def install_files(disk_path):
+def install_files(disk_path, extra_probes=()):
     dmk = Dmk(disk_path.read_bytes())
     directory = bytearray(dmk.lread(CYLINDER, 3))
     directory[2:34] = directory_entry(b"SEQTEST", (TRACK, 5), (TRACK, 4), 0, 508)
@@ -84,7 +84,7 @@ def install_files(disk_path):
         "FS_BLOCK", "FS_HEADER", "FS_ENTRY", "FS_CHAIN", "FsScanTrack",
         "FsDirSector", "FsRemaining", "FsReadDest", "FsReadUnlimited",
         "SpriteData",
-    )
+    ) + extra_probes
     workspace_symbols = {
         "baselineOffset": 0x84C0,
         "currentMode": 0x84C8,

@@ -1194,6 +1194,17 @@ FsWriteDone:
 
 DeleteFile:
         LD      HL,(R5L)
+        LD      DE,OFF_GFILE_TYPE
+        ADD     HL,DE
+        LD      A,(HL)
+        CP      FILETYPE_DESKTOP_SYSTEM
+        JR      NZ,FsDeleteAllowed
+        LD      A,FS_ERR_BAD_TYPE
+        LD      (GEOS_ERROR_CODE),A
+        SCF
+        RET
+FsDeleteAllowed:
+        LD      HL,(R5L)
         LD      DE,OFF_GHDR_PTR
         ADD     HL,DE
         LD      A,(HL)

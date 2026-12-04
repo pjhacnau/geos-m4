@@ -149,7 +149,11 @@ InitWorkspace:
         LD      (GEOS_LAUNCH_ENTRY+1),A
         LD      (GEOS_DESKTOP_ENTRY),A
         LD      (GEOS_DESKTOP_ENTRY+1),A
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      HL,DesktopManager
+        ELSE
         LD      HL,DesktopEntry
+        ENDIF
         LD      (GEOS_DESKTOP_ENTRY),HL
         XOR     A
         LD      (GEOS_DESKTOP_ACTIVE),A
@@ -158,12 +162,20 @@ InitWorkspace:
 
 GEOSResetHandle:
         CALL    FirstInit
+        IFDEF MSE_SELFTEST
+        JP      MainLoop
+        ELSE
         IFDEF DESKTOP_SELFTEST
         CALL    DesktopEntry
         CALL    DesktopSelectionSelfTest
         JP      MainLoop
         ELSE
+        IFDEF DESKTOP_IMAGE_BUILD
+        JP      EnterDesktop
+        ELSE
         JP      DesktopEntry
+        ENDIF
+        ENDIF
         ENDIF
 
 FirstInit:
@@ -277,7 +289,15 @@ SetNewMode:
         INCLUDE "bank.asm"
         INCLUDE "filesystem.asm"
         INCLUDE "launch.asm"
+        IFDEF DESKTOP_IMAGE_BUILD
+        INCLUDE "desktop_manager.asm"
+        ENDIF
+        IFDEF LOADABLE_DESKTOP_SELFTEST
+        INCLUDE "desktop_load_test.asm"
+        ENDIF
+        IFNDEF DESKTOP_IMAGE_BUILD
         INCLUDE "desktop.asm"
+        ENDIF
         IFDEF DIRECTORY_SELFTEST
 DirectorySelfTest:
         LD      HL,0A55AH
@@ -390,6 +410,15 @@ KernelEnd:
         INCLUDE "common.asm"
         IF CommonCoreEnd > RAM_BOUNCE
         ERROR   common core overlaps the bounce buffer
+        ENDIF
+
+        IFDEF DESKTOP_IMAGE_BUILD
+        ORG     APP_AREA_BASE
+        INCLUDE "desktop.asm"
+DesktopImageEnd:
+        IF DesktopImageEnd > APP_AREA_END+1
+        ERROR   desktop image exceeds application area
+        ENDIF
         ENDIF
 
         END

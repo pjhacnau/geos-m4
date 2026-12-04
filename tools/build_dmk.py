@@ -8,6 +8,7 @@ are updated to match; DMK sector CRCs are recomputed.
 """
 
 import argparse
+import binascii
 from pathlib import Path
 
 from dmk import Dmk
@@ -177,7 +178,46 @@ def install_geos_demo_files(dmk, bam, directory):
         dmk.lwrite(cyl, data_sector, bytes(data))
 
 
-def create_geos_volume(dmk, name=b"GEOSM4"):
+def install_desktop(dmk, bam, directory, payload):
+    """Install the paired desktop in the reserved eighth directory slot."""
+    if (len(payload) < 21 or payload[:6] != b"G4DT\x01\x00" or
+            int.from_bytes(payload[6:8], "little") != len(payload) - 20 or
+            payload[8:10] != b"\x00\x00" or len(payload) > 0x5C00 + 20 or
+            int.from_bytes(payload[10:12], "little") != binascii.crc_hqx(payload[20:], 0xFFFF)):
+        raise SystemExit("invalid desktop system file")
+    blocks_needed = 1 + (len(payload) + 253) // 254
+    available = [(cyl, sec) for cyl in range(2, len(bam))
+                 for sec in range(SECTORS_PER_CYL) if bam[cyl][sec]]
+    if len(available) < blocks_needed:
+        raise SystemExit("not enough blocks for the desktop")
+    blocks = available[:blocks_needed]
+    for cyl, sector in blocks:
+        bam[cyl][sector] = 0
+    header_block, *data_blocks = blocks
+    entry = bytearray(30)
+    entry[0] = 0x83
+    entry[1:3] = bytes((data_blocks[0][0] + 1, data_blocks[0][1]))
+    entry[3:19] = b"GEOS DESKTOP".ljust(16, b" ")
+    entry[19:21] = bytes((header_block[0] + 1, header_block[1]))
+    entry[22] = 0x80
+    entry[28:30] = len(payload).to_bytes(2, "little")
+    directory[226:256] = entry
+    header = bytearray(256)
+    header[0:2] = b"\x00\xff"
+    header[68:71] = bytes((0x83, 0x80, 0))
+    header[71:73] = (0x0400).to_bytes(2, "little")
+    header[73:75] = (0x0400 + len(payload) - 21).to_bytes(2, "little")
+    header[75:77] = (0x0400).to_bytes(2, "little")
+    header[77:93] = b"GEOS DESKTOP".ljust(16, b" ")
+    dmk.lwrite(*header_block, bytes(header))
+    for index, (cyl, sector) in enumerate(data_blocks):
+        next_block = data_blocks[index + 1] if index + 1 < len(data_blocks) else None
+        link = bytes((next_block[0] + 1, next_block[1])) if next_block else b"\x00\x00"
+        chunk = payload[index * 254:(index + 1) * 254]
+        dmk.lwrite(cyl, sector, link + chunk.ljust(254, b"\x00"))
+
+
+def create_geos_volume(dmk, name=b"GEOSM4", desktop=None):
     """Write the GEOS header, BAM and demo directory on logical track 2.
 
     A GEOS block is free only if its LS-DOS granule is free in the GAT, so
@@ -211,6 +251,8 @@ def create_geos_volume(dmk, name=b"GEOSM4"):
     directory = bytearray(256)
     directory[0:2] = bytes([0, 0xFF])
     install_geos_demo_files(dmk, bam, directory)
+    if desktop is not None:
+        install_desktop(dmk, bam, directory, desktop)
 
     bam_blocks = [bytearray(256), bytearray(256)]
     for t in range(1, tracks + 1):
@@ -234,6 +276,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--boot-image", required=True, type=Path)
     parser.add_argument("--kernel", required=True, type=Path)
+    parser.add_argument("--desktop", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
 
@@ -244,7 +287,8 @@ def main() -> int:
     kernel = args.kernel.read_bytes()
     strip_system_files(dmk)
     extents = install_sys0(dmk, kernel)
-    free_blocks = create_geos_volume(dmk)
+    free_blocks = create_geos_volume(
+        dmk, desktop=args.desktop.read_bytes() if args.desktop else None)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(bytes(dmk.image))
     print(
