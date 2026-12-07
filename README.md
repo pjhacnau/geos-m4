@@ -90,6 +90,15 @@ describe the upstream distribution; those files are not included here.
 > newer version of MODELA/III with further improvements is available for
 > sale from M.A.D. Software; contact Frank Durda IV for information.
 
+## GEOS Fonts and redistribution
+
+The BSW/9 font from the original GEOS system is included here.  It was 
+extracted from the project at https://github.com/mist64/geos The original
+GEOS download provided at https://cbmfiles.com/geos/index.php indicates that
+"The printer drivers and fonts may also be freely passed around", whether
+this covers a font in the source (`kernal/640/bswfont80.s`) is not 100% 
+clear; I am happy to replace it if someone requests it.
+
 ## Hardware scope
 
 The initial runtime profile is `MODEL4`: 128K RAM, Model 4 bank switching,
