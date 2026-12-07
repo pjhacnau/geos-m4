@@ -7,10 +7,10 @@ reference.
 
 The port is organized around the generated specifications:
 
-* `../generated-specs/geos-conversion-memory-model.md`
-* `../generated-specs/geos-system-calls-trs80.md`
-* `../generated-specs/geos-cross-device-initialization.md`
-* `../generated-specs/geos-screen-graphics-setup.md`
+* `generated-specs/geos-conversion-memory-model.md`
+* `generated-specs/geos-system-calls-trs80.md`
+* `generated-specs/geos-cross-device-initialization.md`
+* `generated-specs/geos-screen-graphics-setup.md`
 
 ## Current build
 
@@ -53,7 +53,7 @@ image rejects profiles that do not satisfy the Model 4 memory contract.
 ## Disk layer and tests
 
 `src/kernel/disk.asm` implements the GEOS block driver (see
-`../generated-specs/geos-disk-setup.md`). `build_dmk.py` strips the template
+`generated-specs/geos-disk-setup.md`). `build_dmk.py` strips the template
 down to `BOOT/SYS`, `DIR/SYS` and `SYS0/SYS` (the GEOS CMD) and creates the
 GEOS header, BAM and directory on logical track 2.
 
