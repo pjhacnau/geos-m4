@@ -11,7 +11,7 @@ import argparse
 import binascii
 from pathlib import Path
 
-from dmk import Dmk
+from dmk import Dmk, IDAM_TABLE, crc16
 
 GRANULE_SECTORS = 6
 GRANULES_PER_CYL = 6
@@ -30,38 +30,104 @@ def set_granule(gat, g, used):
     gat[cyl] = (gat[cyl] | (1 << bit)) if used else (gat[cyl] & ~(1 << bit) & 0xFF)
 
 
-def strip_system_files(dmk):
-    """Remove every LS-DOS file except BOOT/SYS, DIR/SYS and SYS0/SYS.
+def blank_disk(raw):
+    """Format a 40-cylinder, double-sided disk around the original boot file."""
+    if len(raw) < 16:
+        raise ValueError("boot image has no DMK header")
+    track_len = int.from_bytes(raw[2:4], "little")
+    expected = 16 + 40 * 2 * track_len
+    if raw[1] != 40 or raw[4] & 0x10 or len(raw) not in (expected, expected - track_len):
+        raise ValueError("boot image must be a 40-cylinder, two-sided DMK")
+    source = Dmk(raw.ljust(expected, b"\x00"))
+    dir_cyl = source.lread(0, 0)[2]
+    if dir_cyl != 20 or source.lread(0, 1)[2] != dir_cyl:
+        raise ValueError("boot image must use directory cylinder 20")
+    header = bytearray(16)
+    header[1] = 40
+    header[2:4] = track_len.to_bytes(2, "little")
+    image = bytearray(header)
+    for cyl in range(40):
+        base = source._track_base(cyl, 0)
+        table = source.image[base:base + IDAM_TABLE]
+        for side in range(2):
+            track = bytearray(b"\x4e" * track_len)
+            track[:IDAM_TABLE] = bytes(IDAM_TABLE)
+            seen = set()
+            used_ranges = []
+            for i in range(0, IDAM_TABLE, 2):
+                pointer = int.from_bytes(table[i:i + 2], "little")
+                if not pointer:
+                    break
+                track[i:i + 2] = table[i:i + 2]
+                p = pointer & 0x3FFF
+                if p < IDAM_TABLE + 15 or p + 7 >= track_len:
+                    raise ValueError("invalid ID address mark")
+                ident = bytearray(source.image[base + p:base + p + 5])
+                if ident[0] != 0xFE or ident[1] != cyl or ident[2] != 0 or ident[4] != 1:
+                    raise ValueError("unsupported sector format in boot image")
+                sector = ident[3]
+                if sector >= 18 or sector in seen:
+                    raise ValueError("invalid sector IDs in boot image")
+                seen.add(sector)
+                data_offset, _ = source.locate(cyl, 0, sector)
+                q = data_offset - base - 1
+                if q < p + 22 or q + 259 > track_len:
+                    raise ValueError("invalid sector data position")
+                for start, end in ((p - 15, p + 7), (q - 15, q + 259)):
+                    if any(start < other_end and other_start < end
+                           for other_start, other_end in used_ranges):
+                        raise ValueError("overlapping sectors in boot image")
+                    used_ranges.append((start, end))
+                ident[2] = side
+                track[p - 15:p] = bytes(12) + b"\xa1" * 3
+                track[p:p + 7] = ident + crc16(b"\xa1" * 3 + ident).to_bytes(2, "big")
+                track[q - 15:q] = bytes(12) + b"\xa1" * 3
+                track[q] = 0xF8 if cyl == dir_cyl else 0xFB
+                track[q + 1:q + 257] = bytes(256)
+                track[q + 257:q + 259] = crc16(b"\xa1" * 3 + bytes([track[q]]) + bytes(256)).to_bytes(2, "big")
+            if len(seen) != 18:
+                raise ValueError("boot image must have 18 sectors per track")
+            image.extend(track)
+    dmk = Dmk(image)
+    for sector in range(16):
+        dmk.lwrite(0, sector, source.lread(0, sector))
+    return dmk
 
-    The stock template is a full LS-DOS system disk that fills cylinders 1-43.
-    GEOS owns the rest of the disk, so the other directory entries and hash
-    bytes are cleared and the GAT is rebuilt from the three remaining files.
-    """
+
+def create_lsdos_directory(dmk):
+    """Create only the metadata needed to boot the GEOS kernel."""
     dir_cyl = dmk.lread(0, 0)[2]
-    hit = bytearray(dmk.lread(dir_cyl, 1))
-    keep = {(2, 0), (3, 0), (4, 0)}  # (directory sector, record row): DEC 0-2
-    for sector in range(2, 34):
-        block = bytearray(dmk.lread(dir_cyl, sector))
-        for row in range(8):
-            if (sector, row) in keep:
-                continue
-            block[row * 32:(row + 1) * 32] = bytes(32)
-            hit[((row << 5) | (sector - 2)) & 0xFF] = 0
-        dmk.lwrite(dir_cyl, sector, bytes(block))
-    dmk.lwrite(dir_cyl, 1, bytes(hit))
-
-    gat = bytearray(dmk.lread(dir_cyl, 0))
-    for cyl in range(dmk.cylinders):
-        gat[cyl] = 0xC0
-    for sector in (2, 3):
-        entry = dmk.lread(dir_cyl, sector)[0:32]
-        for i in range(4):
-            lo, hi = entry[22 + 2 * i:24 + 2 * i]
-            if (lo, hi) != (0xFF, 0xFF):
-                first = lo * GRANULES_PER_CYL + (hi >> 5)
-                for g in range(first, first + (hi & 0x1F) + 1):
-                    set_granule(gat, g, True)
+    gat = bytearray(256)
+    gat[:0xC0] = b"\xff" * 0xC0
+    gat[:40] = b"\xc0" * 40
+    gat[0x60:0x60 + 40] = b"\xc0" * 40
+    gat[0] = 0xC7
+    gat[dir_cyl] = 0xFF
+    gat[0xCB:0xCE] = bytes((0x63, 5, 0x6A))
+    gat[0xCE:0xD0] = bytes((0xE0, 0x42))
+    gat[0xD0:0xD8] = b"GEOSM4  "
+    gat[0xD8:0xE0] = b"01/01/80"
+    gat[0xF5:0xF9] = b"\x03631"
+    gat[0xF9:0x100] = dmk.lread(0, 2)[0x73:0x7A]
+    gat[0xFA] |= 0x20
     dmk.lwrite(dir_cyl, 0, bytes(gat))
+    hit = bytearray(256)
+    hit[:3] = bytes((0xA2, 0xC4, 0x2E))
+    dmk.lwrite(dir_cyl, 1, bytes(hit))
+    for sector, attr, name, count, extent in (
+        (2, 0x5E, b"BOOT    SYS", 16, bytes((0, 2))),
+        (3, 0x5D, b"DIR     SYS", 34, bytes((dir_cyl, 5))),
+        (4, 0x5F, b"SYS0    SYS", 0, b"\xff\xff"),
+    ):
+        entry = bytearray(256)
+        entry[0] = attr
+        entry[5:16] = name
+        entry[16:18] = b"\xf4\x71"
+        entry[18:20] = b"\x96\x42"
+        entry[20:22] = count.to_bytes(2, "little")
+        entry[22:24] = extent
+        entry[24:32] = b"\xff" * 8
+        dmk.lwrite(dir_cyl, sector, bytes(entry))
 
 
 def install_sys0(dmk, payload):
@@ -281,11 +347,11 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        dmk = Dmk(args.boot_image.read_bytes())
+        dmk = blank_disk(args.boot_image.read_bytes())
     except ValueError as exc:
         raise SystemExit(f"bad boot image: {exc}")
     kernel = args.kernel.read_bytes()
-    strip_system_files(dmk)
+    create_lsdos_directory(dmk)
     extents = install_sys0(dmk, kernel)
     free_blocks = create_geos_volume(
         dmk, desktop=args.desktop.read_bytes() if args.desktop else None)

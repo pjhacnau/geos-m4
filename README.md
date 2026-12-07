@@ -35,12 +35,14 @@ The output is written to `build/`:
   so LS-DOS `LBOOT` loads it and jumps to the `$B000` bootstrap.
 
 `make check` parses the DMK the way `LBOOT` does and verifies extents, GAT,
-load addresses and the transfer address. The template
-`L631BOOT.dsk` is an 80-cylinder double-sided image (directory cylinder 40),
-not the 40-cylinder layout in the spec; tools read geometry from the image.
+load addresses and the transfer address. The image is 40-cylinder,
+double-sided, with its directory on cylinder 20. The default boot source is
+`LD4-631.DSK`; its 16 `BOOT/SYS` sectors are retained byte-for-byte.
 
-The DMK builder requires a reference LS-DOS boot image. Set `BOOT_IMAGE` to a
-360K/DMK-compatible image when using a different source image.
+The DMK builder requires a 40-cylinder LS-DOS DMK boot source. It constructs
+fresh formatted tracks and directory metadata instead of retaining the
+template's other files or unallocated data. Set `BOOT_IMAGE` to use a
+different compatible source.
 
 ## Hardware scope
 
@@ -53,9 +55,9 @@ image rejects profiles that do not satisfy the Model 4 memory contract.
 ## Disk layer and tests
 
 `src/kernel/disk.asm` implements the GEOS block driver (see
-`generated-specs/geos-disk-setup.md`). `build_dmk.py` strips the template
-down to `BOOT/SYS`, `DIR/SYS` and `SYS0/SYS` (the GEOS CMD) and creates the
-GEOS header, BAM and directory on logical track 2.
+`generated-specs/geos-disk-setup.md`). `build_dmk.py` creates directory
+entries for `BOOT/SYS`, `DIR/SYS` and `SYS0/SYS` (the GEOS CMD), and creates
+the GEOS header, BAM and directory on logical track 2.
 
 * `make check` - static checks of the CMD, boot chain and GEOS volume.
 * `make diskopentest` - boots copies with valid and invalid GEOS headers and

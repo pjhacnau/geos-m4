@@ -7,7 +7,7 @@ TOOLS    := tools
 KERNEL_CMD := $(BUILD)/geos-m4.cmd
 DESKTOP_SYS := $(BUILD)/desktop.sys
 DMK        := $(BUILD)/geos-m4.dmk
-BOOT_IMAGE ?= ../TRS80_LSDOS631L/LSDOS631L/L631BOOT.dsk
+BOOT_IMAGE ?= ../TRS80_LSDOS631L/LSDOS631L/LD4-631.DSK
 LEGACY_DESKTOP ?= 0
 
 .PHONY: all clean check selftest banktest diskopentest filetest productionlaunch productiondesktop desktoplaunch directorytest desktopimage loadabletest
@@ -45,6 +45,7 @@ $(DMK): $(KERNEL_CMD) $(if $(filter 0,$(LEGACY_DESKTOP)),$(DESKTOP_SYS)) $(BOOT_
 
 check: $(KERNEL_CMD) $(DMK)
 	$(PYTHON) $(TOOLS)/test_boot_ranges.py
+	$(PYTHON) $(TOOLS)/test_clean_dmk.py $(BOOT_IMAGE) $(DMK)
 	$(PYTHON) $(TOOLS)/inspect_cmd.py $(KERNEL_CMD)
 	$(PYTHON) $(TOOLS)/check_dmk.py $(DMK) $(KERNEL_CMD)
 	$(PYTHON) $(TOOLS)/check_geos_fs.py $(DMK) $(if $(filter 0,$(LEGACY_DESKTOP)),$(DESKTOP_SYS))

@@ -6,6 +6,11 @@ general LSDOS format, which is the evidence base). Statements marked
 or the reference DMK images. Statements marked **[Proposal]** are design
 choices for GEOS. Section 9 lists open decisions.
 
+Implementation update: the production builder generates a clean 40-cylinder,
+double-sided DMK and fresh directory metadata, retaining the 16 `BOOT/SYS`
+sectors unchanged from the 40-cylinder `LD4-631.DSK`. It does not apply the
+boot-sector patches proposed in section 3.
+
 ## 1. Scope and requirements
 
 Source: `geos-conversion.md`.
