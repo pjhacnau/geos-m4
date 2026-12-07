@@ -44,6 +44,52 @@ fresh formatted tracks and directory metadata instead of retaining the
 template's other files or unallocated data. Set `BOOT_IMAGE` to use a
 different compatible source.
 
+## LS-DOS boot code and redistribution
+
+The supplied DMK contains the 16 sectors of `BOOT/SYS` from
+`TRS80_LSDOS631L/LSDOS631L/LD4-631.DSK`, unchanged. The ROM loads its boot
+sector; the LS-DOS loader then loads the GEOS kernel from `SYS0/SYS`. GEOS
+does not use the LS-DOS filesystem at runtime. `DIR/SYS` is newly generated
+disk metadata, not copied executable code. Other files and unused data from
+the source disk are not copied.
+
+The local `BOOT/SYS` differs from the disk in Tim Mann's
+[LS-DOS 6.3.1H archive](https://www.tim-mann.org/trs80/ld4-631.zip) in ten
+bytes of its SYSINFO sector; the other 15 sectors match. The archive carries
+the following notice, reproduced in full. Its BASIC and MODELA/III exceptions
+describe the upstream distribution; those files are not included here.
+
+> LS-DOS 6.3.1 copyright permission statement
+>
+> Except as noted below, Roy Soltoff and/or William Schroeder hold
+> copyright and/or distribution rights to the software and documentation
+> in this ZIP archive.  Roy Soltoff and William Schroeder each
+> individually grant free permission to everyone to download and use
+> this software and documentation and to redistribute it to others,
+> provided this notice is retained.  All other rights are reserved.
+>
+> This distribution is an exact image of the final version of LS-DOS
+> sold by Misosys, version 6.3, level 1H.
+>
+> The Basic here is an enhanced version of Microsoft Model 4 Basic.  The
+> enhancements are provided under the copyright permission statement
+> above.  A complete Basic is provided instead of an enhancement patch
+> as a convenience to users.  The original Basic, copyright Microsoft,
+> is available on TRSDOS 6 disks from Tandy Software Replacement for $5,
+> and was also bundled with every Model 4.
+>
+> The MODELA/III file here includes improved device driver and booting
+> code written and copyrighted by Frank Durda IV.  He has given
+> permission to retain that code in this free LS-DOS 6.3.1 distribution.
+> MODELA/III also includes Microsoft Model III Basic, and it may or may
+> not include portions of the Tandy device driver and booting code from
+> the original Tandy MODELA/III file.  Again, a complete MODELA/III file
+> is provided as a convenience to users.  The original Tandy version is
+> available on TRSDOS 6 (and several other) disks from Tandy Software
+> Replacement for $5, and was also bundled with every Model 4P.  A still
+> newer version of MODELA/III with further improvements is available for
+> sale from M.A.D. Software; contact Frank Durda IV for information.
+
 ## Hardware scope
 
 The initial runtime profile is `MODEL4`: 128K RAM, Model 4 bank switching,
