@@ -1,9 +1,8 @@
 # GEOS Model 4 port
 
-This directory is the standalone Z80 implementation of the GEOS conversion
-target described by `../geos-conversion.md`. The original `../geos` source
-tree is intentionally not modified; it remains the 6502 compatibility
-reference.
+This directory is a Z80 implementation of the GEOS conversion target described
+by `../geos-conversion.md`. It is based on the original GEOS source tree
+(https://github.com/mist64/geos) making heavy use of github copilot.
 
 The port is organized around the generated specifications:
 
