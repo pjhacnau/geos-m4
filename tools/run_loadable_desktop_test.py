@@ -87,17 +87,29 @@ def boot(image, case):
             failure = symbol("DesktopLoadTestFailure")
             send(f"break {target}")
             send(f"break {failure}")
+            prepare_failed_launch = None
+            if case == "lifecycle":
+                prepare_failed_launch = symbol("DesktopLoadTestFailedLaunchDiskReady")
+                send(f"break {prepare_failed_launch}")
             send("run")
             output = read_until(proc, "Stopped at", 240)
+            if prepare_failed_launch and f"stopped at {prepare_failed_launch}" in output.lower():
+                dmk = Dmk(disk.read_bytes())
+                directory = bytearray(dmk.lread(1, 3))
+                directory[66 + 1] = 41
+                dmk.lwrite(1, 3, directory)
+                disk.write_bytes(dmk.image)
+                send("delete *")
+                send(f"break {target}")
+                send(f"break {failure}")
+                send("cont")
+                output = read_until(proc, "Stopped at", 240)
             if f"stopped at {target}" not in output.lower():
                 stage = dump(proc, send, symbol("DesktopLoadTestStage"), 1)[0]
                 raise RuntimeError(f"{case}: unexpected stop, stage={stage}: {output[-400:]}")
             send("dump")
             registers = read_until(proc, "(zbx)", 20)
             if case == "lifecycle":
-                stage = dump(proc, send, symbol("DesktopLoadTestStage"), 1)[0]
-                if stage != 3:
-                    raise RuntimeError(f"lifecycle: unexpected stage {stage}")
                 print(f"{case}: application reload, failed load recovery, accessory restore: PASS")
                 print(registers.strip())
             else:

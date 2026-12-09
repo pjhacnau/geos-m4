@@ -113,9 +113,31 @@ image rejects profiles that do not satisfy the Model 4 memory contract.
 entries for `BOOT/SYS`, `DIR/SYS` and `SYS0/SYS` (the GEOS CMD), and creates
 the GEOS header, BAM and directory on logical track 2.
 
+The desktop starts with a volume folder icon. Press `Enter` or double-click it
+to open the read-only folder window, which displays the volume name and the
+free-block count reported by the cached BAM. Press `Escape` or the title-bar
+`X` to return to the desktop; reopening preserves the current page and
+selection. The folder is only a UI metaphor: the GEOS volume still has one
+flat directory, with no nested directories. `N` and `P` move between pages
+when more than six entries are present; they do not change a one-page listing.
+Press `R` to reopen the disk and rebuild the current listing; arrow keys and
+the mouse select entries. Before launching, the desktop rereads the directory
+and compares the complete 32-byte entry with the cached selection, refusing
+launch if it changed or disappeared.
+
+BAM validation checks disk geometry, reserved GEOS blocks, the LS-DOS directory
+cylinder, unused track records and invalid high bits. A malformed BAM leaves
+directory browsing available but suppresses the free-block count; this is not
+a complete allocation/file-chain consistency check. The directory-entry check
+is not a unique disk fingerprint: a replacement disk with identical relevant
+metadata and entry contents cannot be distinguished automatically.
+
 * `make check` - static checks of the CMD, boot chain and GEOS volume.
 * `make diskopentest` - boots copies with valid and invalid GEOS headers and
   checks the disk state and cached metadata.
+* `make desktoppagingtest` - boots disposable images to check paging, selection
+  restoration, folder open/close, live disk refresh, stale-launch refusal,
+  directory errors and BAM validation/free-space reporting.
 * `make filetest` - boots sequential and VLIR fixture files, then checks
   `GetFile`/`LdFile`, header reads and multi-block payload loading.
 * `make selftest` - boots a `DISK_SELFTEST` build in xtrs (see

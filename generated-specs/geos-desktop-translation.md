@@ -13,11 +13,22 @@ each desktop feature must wait for the services and drive semantics it uses.
 ## 1. Target and current implementation
 
 The target is a defined behavioral recreation, with explicitly documented
-Model 4 differences. The current loadable desktop is a single-volume,
-six-entry prototype: it draws a grid, selects by mouse or keyboard, and
-dispatches application and accessory types. It is not a port of the original
-deskTop, and it has no complete disk-window, file-management, menu or paging
-implementation.
+Model 4 differences. The current loadable desktop starts with a volume icon;
+`Enter` or a double-click opens its read-only folder-style window, with six
+entries per page. `Escape` or the title-bar close control returns to the icon
+without losing the current page or selection. The volume remains a flat
+directory, not nested folders. `N` and `P` navigate pages when more than one
+page exists; mouse or keyboard selects an entry, and application and accessory
+types can be launched. The title includes the volume name and BAM-reported
+free blocks. It is not a port of the original deskTop and has no menus,
+dialogs, file management, multi-drive support or verified original-version
+compatibility.
+
+The current media-safety path supports explicit `R`/`r` refresh and revalidates
+the selected 32-byte directory entry from disk before launching. A changed or
+missing entry is refused. This comparison is not a unique physical-media
+identity check: identical volume metadata and entry contents do not prove that
+the same disk is still mounted.
 
 The Model 4 uses a Z80, not a 6502. A translated application must contain Z80
 code and use the project's Z80 ABI; original 6502 binaries do not run merely

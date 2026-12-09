@@ -15,8 +15,8 @@ compatibility.
 
 Currently `disk.asm` hardcodes `FDC_SELECT_DRIVE0`, and `OpenDisk` populates
 one global disk header/BAM cache and disk state. The filesystem directory
-cursor and scratch buffers are also global. The desktop reads a maximum of
-six entries from the currently accessible volume. Existing DMKs use the
+cursor and scratch buffers are also global. The desktop pages through six
+entries at a time on the currently accessible volume. Existing DMKs use the
 project's logical-sector mapping and reserved LS-DOS boot/metadata regions;
 they are not demonstrated to be original C64 disk images.
 

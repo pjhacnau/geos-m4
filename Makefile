@@ -10,7 +10,7 @@ DMK        := $(BUILD)/geos-m4.dmk
 BOOT_IMAGE ?= ../TRS80_LSDOS631L/LSDOS631L/LD4-631.DSK
 LEGACY_DESKTOP ?= 0
 
-.PHONY: all clean check selftest banktest diskopentest filetest productionlaunch productiondesktop desktoplaunch directorytest desktopimage loadabletest
+.PHONY: all clean check selftest banktest diskopentest filetest productionlaunch productiondesktop desktoplaunch directorytest desktopimage loadabletest desktoppagingtest
 .DELETE_ON_ERROR:
 
 all: $(KERNEL_CMD) $(DMK)
@@ -95,6 +95,9 @@ productionlaunch:
 
 productiondesktop: all
 	$(PYTHON) $(TOOLS)/run_production_desktop_test.py $(DMK)
+
+desktoppagingtest: all
+	$(PYTHON) $(TOOLS)/run_desktop_paging_test.py $(DMK)
 
 desktoplaunch:
 	$(MAKE) clean

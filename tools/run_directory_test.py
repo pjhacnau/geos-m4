@@ -20,16 +20,20 @@ def boot_case(image, case, expected_count, expected_error, expected_find, expect
             header = bytearray(dmk.lread(1, 0))
             header[0xAD] ^= 1
             dmk.lwrite(1, 0, header)
-        if case in ("empty", "bad-link", "eighth-entry"):
+        if case in ("empty", "bad-link", "eighth-entry", "cycle", "empty-cycle"):
             directory = bytearray(dmk.lread(1, 3))
             if case in ("empty", "eighth-entry"):
                 directory[2:] = bytes(254)
                 if case == "eighth-entry":
                     directory[226] = 0x83
                     directory[229:245] = b"MISSING FILE    "
-            else:
+            elif case == "bad-link":
                 directory[0:2] = bytes((255, 0))
                 directory[34:] = bytes(222)
+            else:
+                directory[0:2] = bytes((2, 3))
+                if case == "empty-cycle":
+                    directory[2:] = bytes(254)
             dmk.lwrite(1, 3, directory)
         if case == "bad-crc":
             offset, _ = dmk.locate(1, 0, 3)
@@ -89,6 +93,8 @@ def main():
         ("bad-link", 0, 2, 2),
         ("bad-crc", 0, 35, 35),
         ("eighth-entry", 1, 0, 0, 0),
+        ("cycle", 0, 18, 18),
+        ("empty-cycle", 0, 18, 18),
     ):
         boot_case(image, *case)
     print("PASS")

@@ -27,10 +27,19 @@ def main():
             if not read_until(proc, "(zbx)", 20):
                 raise RuntimeError("xtrs debugger did not start")
             draw = symbol("DesktopDrawn")
+            folder_draw = symbol("DesktopDrawFolder")
             failure = symbol("DesktopManagerFailure")
+            send(f"break {folder_draw}")
             send(f"break {draw}")
             send(f"break {failure}")
             send("run")
+            output = read_until(proc, "Stopped at", 180)
+            if f"stopped at {folder_draw}" not in output.lower():
+                raise RuntimeError(f"desktop volume icon was not drawn: {output[-400:]}")
+            send("delete *")
+            send(f"break {draw}")
+            send(f"break {failure}")
+            send("cont")
             output = read_until(proc, "Stopped at", 180)
             if f"stopped at {draw}" not in output.lower():
                 raise RuntimeError(f"production desktop did not draw: {output[-400:]}")
@@ -38,6 +47,7 @@ def main():
             registers = read_until(proc, "(zbx)", 20)
             count = dump(proc, send, symbol("DesktopCount"), 1)[0]
             selection = dump(proc, send, symbol("DesktopSelection"), 1)[0]
+            window_open = dump(proc, send, symbol("DesktopWindowOpen"), 1)[0]
             active = dump(proc, send, "84da", 1)[0]
             manager = dump(proc, send, "84d7", 2)
             mouse = dump(proc, send, "84a1", 2)
@@ -45,12 +55,13 @@ def main():
             item = int(symbol("DesktopItems"), 16)
             names = [dump(proc, send, f"{item + index * 32 + 3:04x}", 16)
                      for index in range(3)]
-            expected = (3, 0, 1, int(symbol("DesktopManager"), 16).to_bytes(2, "little"),
+            expected = (3, 0, 0, 1, int(symbol("DesktopManager"), 16).to_bytes(2, "little"),
                         int(symbol("DesktopMouseHandler"), 16).to_bytes(2, "little"),
                         int(symbol("DesktopKeyHandler"), 16).to_bytes(2, "little"),
                         [b"WELCOME         ", b"SAMPLE DATA     ", b"GEOS INFO       "])
-            if (count, selection, active, manager, mouse, key, names) != expected:
-                raise RuntimeError(f"incorrect desktop state: {count}, {selection}, {active}, {names}")
+            if (count, selection, window_open, active, manager, mouse, key, names) != expected:
+                raise RuntimeError(
+                    f"incorrect desktop state: {count}, {selection}, {window_open}, {active}, {names}")
             send("delete *")
             send(f"break {symbol('MainLoopTickWork')}")
             send("cont")

@@ -35,10 +35,12 @@ DesktopLoadTestReturned:
         LD      A,(APP_AREA_BASE)
         CP      0F3H
         JP      NZ,DesktopLoadTestFailure
-        LD      A,17
-        LD      (DesktopItems+2*FS_ENTRY_SIZE+OFF_DE_TR_SC+1),A
+        LD      A,41
+        LD      (DesktopItems+2*FS_ENTRY_SIZE+OFF_DE_TR_SC),A
         LD      A,2
         LD      (DesktopLoadTestStage),A
+DesktopLoadTestFailedLaunchDiskReady:
+        ; The runner mirrors this cached-entry change onto disk before launch.
         JP      DesktopActivate
 
 DesktopLoadTestFailedLaunch:

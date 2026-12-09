@@ -19,11 +19,11 @@ selection and hit-testing, not the original GEOS menu/icon/dialog services.
 Directory iteration requires an open disk and returns `FS_ERR_FILE_NOT_FOUND`
 for end-of-directory while propagating disk-read errors. `FindFile` also
 propagates those errors. The loadable desktop reports empty directories and
-disk errors separately, but stops scanning after detecting a seventh item;
-it cannot report errors later in a longer chain. The iterator now copies the
+disk errors separately and scans the complete chain when loading each page. The
+iterator detects directory cycles and copies the
 30-byte entry payload at each 32-byte slot, padding the in-memory result to
-32 bytes, so it does not read beyond the eighth entry. Directory chains are
-not cycle-bounded. Directory mutation still needs review: `FsStoreCurrentDir`
+32 bytes, so it does not read beyond the eighth entry. Directory mutation
+still needs review: `FsStoreCurrentDir`
 currently copies from the block into `FS_ENTRY`, rather than the reverse.
 File mutation and BAM handling are incomplete; their existence is not evidence
 that copy, rename, delete, VLIR mutation or error recovery is production-safe.

@@ -1,7 +1,7 @@
 # GEOS-M4 loadable desktop design
 
-Status: **implemented for the existing prototype**. This moves the six-item
-desktop, not a complete behavioral reimplementation of deskTop.
+Status: **implemented for the existing prototype**. The desktop now pages six
+items at a time; it is not a complete behavioral reimplementation of deskTop.
 
 ## Purpose and constraints
 

@@ -1,5 +1,4 @@
-; Built-in GEOS desktop. Complete directory entries are kept in a bounded
-; six-item table so drawing and later launch selection share the same list.
+; Six visible entries are cached; directory pages are rescanned on demand.
 
 DESKTOP_MAX_ITEMS EQU 6
 DESKTOP_NAME_SIZE EQU 16
@@ -25,6 +24,12 @@ DesktopEntry:
         LD      (DesktopCount),A
         LD      (DesktopOverflow),A
         LD      (DesktopDrawnFlag),A
+        IFNDEF DESKTOP_SELFTEST
+        LD      HL,0
+        LD      (DesktopPageOffset),HL
+        XOR     A
+        LD      (DesktopWindowOpen),A
+        ENDIF
         IFDEF DESKTOP_IMAGE_BUILD
         LD      A,(DesktopPendingError)
         OR      A
@@ -37,18 +42,16 @@ DesktopEntry:
         LD      (DesktopPendingError),A
 DesktopNoPendingError:
         ENDIF
+        IFDEF DESKTOP_SELFTEST
         CALL    DesktopLoadItems
-        LD      A,0FFH
-        LD      (DesktopSelection),A
-        LD      A,(DesktopCount)
-        OR      A
-        JR      Z,DesktopNoInitialSelection
         XOR     A
         LD      (DesktopSelection),A
-        CALL    DesktopFindSavedSelection
-DesktopNoInitialSelection:
+        ELSE
+        CALL    DesktopRefreshDisk
+        ENDIF
         XOR     A
         LD      (DesktopRestoreSelection),A
+        CALL    DesktopPrepareVolume
         CALL    DesktopInitInput
         CALL    DesktopDraw
         LD      A,1
@@ -72,6 +75,14 @@ DesktopDrawn:
         ENDIF
 
 DesktopLoadItems:
+        XOR     A
+        LD      (DesktopCount),A
+        LD      (DesktopOverflow),A
+        LD      (DesktopDiskError),A
+        IFNDEF DESKTOP_SELFTEST
+        LD      HL,(DesktopPageOffset)
+        LD      (DesktopSkip),HL
+        ENDIF
         LD      A,(GEOS_DISK_STATE)
         OR      A
         JR      NZ,DesktopLoadDirectory
@@ -93,9 +104,19 @@ DesktopLoadNext:
         JR      DesktopLoadEnd
 DesktopVisibleItem:
         ENDIF
+        IFNDEF DESKTOP_SELFTEST
+        LD      HL,(DesktopSkip)
+        LD      A,H
+        OR      L
+        JR      Z,DesktopLoadPageItem
+        DEC     HL
+        LD      (DesktopSkip),HL
+        JR      DesktopLoadContinue
+        ENDIF
+DesktopLoadPageItem:
         LD      A,(DesktopCount)
         CP      DESKTOP_MAX_ITEMS
-        JR      NC,DesktopLoadOverflow
+        JR      NC,DesktopMarkOverflow
         CALL    DesktopItemAddress
         EX      DE,HL
         LD      HL,FS_ENTRY
@@ -103,6 +124,14 @@ DesktopVisibleItem:
         LDIR
         LD      HL,DesktopCount
         INC     (HL)
+        JR      DesktopLoadContinue
+DesktopMarkOverflow:
+        LD      A,1
+        LD      (DesktopOverflow),A
+        IFDEF DESKTOP_SELFTEST
+        RET
+        ENDIF
+DesktopLoadContinue:
         CALL    GetNextDirEntry
         JR      NC,DesktopLoadNext
 DesktopLoadEnd:
@@ -115,10 +144,116 @@ DesktopLoadError:
         LD      (DesktopCount),A
         LD      (DesktopOverflow),A
         RET
-DesktopLoadOverflow:
-        LD      A,1
+
+        IFNDEF DESKTOP_SELFTEST
+; Reopen the current volume, validate its allocation map, and rebuild the
+; selected page from disk rather than trusting cached directory data.
+DesktopRefreshDisk:
+        LD      HL,0
+        LD      (DesktopPageOffset),HL
+        XOR     A
+        LD      (DesktopCount),A
         LD      (DesktopOverflow),A
+        LD      (DesktopDiskError),A
+        LD      (DesktopMediaChanged),A
+        LD      (DesktopErrorKind),A
+        LD      (DesktopBamValid),A
+        LD      HL,DesktopVolumeName
+        LD      B,17
+DesktopRefreshClearName:
+        LD      (HL),A
+        INC     HL
+        DJNZ    DesktopRefreshClearName
+        CALL    OpenDisk
+        JR      C,DesktopRefreshFailed
+        CALL    DesktopPrepareVolume
+        JR      C,DesktopRefreshFailed
+        CALL    DesktopLocateSavedPage
+        JR      C,DesktopRefreshFailed
+        CALL    DesktopLoadItems
+        LD      A,(DesktopDiskError)
+        OR      A
+        JR      NZ,DesktopRefreshFailed
+        LD      A,0FFH
+        LD      (DesktopSelection),A
+        LD      A,(DesktopCount)
+        OR      A
+        JR      Z,DesktopRefreshDone
+        XOR     A
+        LD      (DesktopSelection),A
+        CALL    DesktopFindSavedSelection
+DesktopRefreshDone:
+        XOR     A
+        LD      (DesktopRestoreSelection),A
         RET
+DesktopRefreshFailed:
+        LD      (DesktopDiskError),A
+        LD      (GEOS_ERROR_CODE),A
+        XOR     A
+        LD      (DesktopCount),A
+        LD      (DesktopOverflow),A
+        LD      (DesktopRestoreSelection),A
+        RET
+
+; Locate the page containing the saved filename before loading that page.
+DesktopLocateSavedPage:
+        IFDEF DESKTOP_SELFTEST
+        OR      A
+        RET
+        ELSE
+        LD      A,(DesktopRestoreSelection)
+        OR      A
+        RET     Z
+        CALL    Get1stDirEntry
+        JR      C,DesktopLocateEnd
+        XOR     A
+        LD      (DesktopLocateIndex),A
+DesktopLocateLoop:
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      A,(FS_ENTRY+OFF_GFILE_TYPE)
+        CP      FILETYPE_DESKTOP_SYSTEM
+        JR      Z,DesktopLocateNext
+        ENDIF
+        LD      HL,FS_ENTRY+OFF_FNAME
+        LD      DE,DesktopSavedName
+        LD      B,DESKTOP_NAME_SIZE
+DesktopLocateCompare:
+        LD      A,(DE)
+        CP      (HL)
+        JR      NZ,DesktopLocateAdvance
+        INC     HL
+        INC     DE
+        DJNZ    DesktopLocateCompare
+        OR      A
+        RET
+DesktopLocateAdvance:
+        LD      HL,DesktopLocateIndex
+        INC     (HL)
+        LD      A,(HL)
+        CP      DESKTOP_MAX_ITEMS
+        JR      NZ,DesktopLocateNext
+        XOR     A
+        LD      (HL),A
+        LD      HL,(DesktopPageOffset)
+        LD      DE,DESKTOP_MAX_ITEMS
+        ADD     HL,DE
+        LD      (DesktopPageOffset),HL
+DesktopLocateNext:
+        CALL    GetNextDirEntry
+        JR      NC,DesktopLocateLoop
+DesktopLocateEnd:
+        CP      FS_ERR_FILE_NOT_FOUND
+        JR      NZ,DesktopLocateError
+        LD      HL,0
+        LD      (DesktopPageOffset),HL
+        OR      A
+        RET
+DesktopLocateError:
+        CALL    DesktopLoadError
+        SCF
+        RET
+        ENDIF
+        ENDIF
 
 DesktopDraw:
         LD      B,2
@@ -156,11 +291,37 @@ DesktopDraw:
         CALL    PutString
         XOR     A
         LD      (currentMode),A
+        IFNDEF DESKTOP_SELFTEST
+        LD      A,(DesktopWindowOpen)
+        OR      A
+        JR      Z,DesktopDrawFolderIcon
+        CALL    DesktopDrawCloseButton
+        JR      DesktopDrawWindowFrame
+DesktopDrawFolderIcon:
+        CALL    DesktopDrawFolder
+        RET
+DesktopDrawWindowFrame:
+        LD      HL,0
+        LD      (R3L),HL
+        LD      HL,319
+        LD      (R4L),HL
+        LD      A,19
+        LD      (R2L),A
+        LD      A,199
+        LD      (R2H),A
+        LD      B,0FFH
+        CALL    FrameRectangle
+        ENDIF
 
         LD      A,(DesktopDiskError)
         OR      A
         JR      Z,DesktopDrawDirectory
         LD      HL,DesktopReadErrorText
+        CP      FS_ERR_DIR_CYCLE
+        JR      NZ,DesktopCheckInvalidDisk
+        LD      HL,DesktopDirectoryErrorText
+        JR      DesktopDrawMessage
+DesktopCheckInvalidDisk:
         CP      DERR_INCOMPATIBLE
         JR      Z,DesktopDrawInvalidDisk
         CP      DERR_DEV_NOTFOUND
@@ -178,6 +339,10 @@ DesktopDrawMessage:
         CALL    PutString
         RET
 DesktopDrawDirectory:
+        CALL    DesktopDrawVolume
+        LD      A,(DesktopErrorKind)
+        CP      3
+        JP      Z,DesktopDrawChanged
         LD      A,(DesktopCount)
         OR      A
         JR      NZ,DesktopDrawItems
@@ -276,6 +441,8 @@ DesktopLabelMode:
 
 DesktopItemsDrawn:
         LD      A,(DesktopErrorKind)
+        CP      3
+        JR      Z,DesktopDrawChanged
         OR      A
         JR      Z,DesktopDrawMore
         CP      1
@@ -284,9 +451,6 @@ DesktopItemsDrawn:
         LD      HL,DesktopUnsupportedText
         JR      DesktopDrawStatus
 DesktopDrawMore:
-        LD      A,(DesktopOverflow)
-        OR      A
-        RET     Z
         LD      HL,DesktopMoreText
 DesktopDrawStatus:
         LD      (R0L),HL
@@ -295,6 +459,361 @@ DesktopDrawStatus:
         LD      A,192
         LD      (R1H),A
         JP      PutString
+DesktopDrawChanged:
+        LD      HL,DesktopChangedText
+        LD      (R0L),HL
+        LD      HL,8
+        LD      (R11L),HL
+        LD      A,192
+        LD      (R1H),A
+        JP      PutString
+
+DesktopPrepareVolume:
+        IFDEF DESKTOP_SELFTEST
+        RET
+        ELSE
+        LD      A,(GEOS_DISK_STATE)
+        OR      A
+        RET     Z
+        LD      HL,DISK_HDR+090H
+        LD      DE,DesktopVolumeName
+        LD      B,16
+DesktopVolumeNameLoop:
+        LD      A,(HL)
+        CP      020H
+        JR      C,DesktopVolumeSpace
+        CP      07FH
+        JR      C,DesktopVolumeChar
+DesktopVolumeSpace:
+        LD      A,' '
+DesktopVolumeChar:
+        LD      (DE),A
+        INC     HL
+        INC     DE
+        DJNZ    DesktopVolumeNameLoop
+        XOR     A
+        LD      (DE),A
+        CALL    DesktopValidateBam
+        JR      NC,DesktopBamStructureValid
+        CP      FS_ERR_BAD_BAM
+        RET     NZ
+        XOR     A
+        LD      (DesktopBamValid),A
+        RET
+DesktopBamStructureValid:
+        LD      HL,DISK_BAM1
+        LD      A,(HL)
+        INC     HL
+        OR      (HL)
+        INC     HL
+        OR      (HL)
+        INC     HL
+        OR      (HL)
+        INC     HL
+        OR      (HL)
+        JR      NZ,DesktopBadBam
+        INC     HL
+        LD      A,(HL)
+        AND     00FH
+        JR      NZ,DesktopBadBam
+        LD      HL,DISK_BAM1
+        LD      DE,0
+        XOR     A
+        LD      (DesktopBamTrack),A
+DesktopBamTrackLoop:
+        LD      C,4
+DesktopBamByteLoop:
+        LD      A,(HL)
+        INC     HL
+        LD      B,8
+        CALL    DesktopCountBits
+        DEC     C
+        JR      NZ,DesktopBamByteLoop
+        LD      A,(HL)
+        INC     HL
+        BIT     7,A
+        JR      NZ,DesktopBadBam
+        BIT     6,A
+        JR      NZ,DesktopBadBam
+        BIT     5,A
+        JR      NZ,DesktopBadBam
+        BIT     4,A
+        JR      NZ,DesktopBadBam
+        LD      B,4
+        CALL    DesktopCountBits
+        LD      A,(DesktopBamTrack)
+        INC     A
+        LD      (DesktopBamTrack),A
+        LD      B,A
+        LD      A,(DISK_HDR+HDR_OFF_TRACKS)
+        CP      B
+        JR      Z,DesktopBamDone
+        LD      A,B
+        CP      40
+        JR      NZ,DesktopBamTrackLoop
+        LD      HL,DISK_BAM2
+        JR      DesktopBamTrackLoop
+DesktopBamDone:
+        EX      DE,HL
+        LD      DE,DesktopFreeDigits
+        LD      BC,1000
+        CALL    DesktopDecimalDigit
+        LD      BC,100
+        CALL    DesktopDecimalDigit
+        LD      BC,10
+        CALL    DesktopDecimalDigit
+        LD      BC,1
+        CALL    DesktopDecimalDigit
+        LD      A,1
+        LD      (DesktopBamValid),A
+        XOR     A
+        RET
+DesktopBadBam:
+        XOR     A
+        LD      (DesktopBamValid),A
+        LD      A,FS_ERR_BAD_BAM
+        SCF
+        RET
+DesktopCountBits:
+        SRL     A
+        JR      NC,DesktopCountBitNext
+        INC     DE
+DesktopCountBitNext:
+        DJNZ    DesktopCountBits
+        RET
+DesktopDecimalDigit:
+        LD      A,'0'
+DesktopDecimalLoop:
+        OR      A
+        SBC     HL,BC
+        JR      C,DesktopDecimalDone
+        INC     A
+        JR      DesktopDecimalLoop
+DesktopDecimalDone:
+        ADD     HL,BC
+        LD      (DE),A
+        INC     DE
+        RET
+        ENDIF
+
+        IFNDEF DESKTOP_SELFTEST
+DesktopValidateBam:
+        LD      A,(DISK_HDR+HDR_OFF_TRACKS)
+        OR      A
+        JP      Z,DesktopInvalidBam
+        CP      81
+        JP      NC,DesktopInvalidBam
+        LD      (DesktopBamLimit),A
+        LD      A,1
+        LD      (R1L),A
+        XOR     A
+        LD      (R1H),A
+        LD      HL,FS_BLOCK
+        LD      (R4L),HL
+        CALL    ReadBlock
+        RET     C
+        LD      A,(FS_BLOCK+2)
+        INC     A
+        LD      B,A
+        LD      A,(DISK_HDR+HDR_OFF_TRACKS)
+        CP      B
+        JR      C,DesktopInvalidBam
+        JR      Z,DesktopInvalidBam
+        LD      A,B
+        LD      (DesktopBamDirectoryTrack),A
+        LD      HL,DISK_BAM1
+        XOR     A
+        LD      (DesktopBamTrack),A
+DesktopValidateBamTrack:
+        LD      DE,DesktopBamBytes
+        LD      BC,5
+        LDIR
+        LD      A,(DesktopBamBytes+4)
+        AND     0F0H
+        JR      NZ,DesktopInvalidBam
+        LD      A,(DesktopBamTrack)
+        LD      B,A
+        LD      A,(DesktopBamLimit)
+        CP      B
+        JR      C,DesktopValidateUnusedTrack
+        JR      Z,DesktopValidateUnusedTrack
+        LD      A,B
+        OR      A
+        JR      NZ,DesktopValidateTrackTwo
+        PUSH    HL
+        CALL    DesktopBamBytesZero
+        POP     HL
+        JR      NZ,DesktopInvalidBam
+        JR      DesktopValidateBamNext
+DesktopValidateTrackTwo:
+        DEC     B
+        JR      Z,DesktopValidateTrackTwoCheck
+        INC     B
+        JR      DesktopValidateDirectoryTrack
+DesktopValidateTrackTwoCheck:
+        LD      A,(DesktopBamBytes)
+        AND     00FH
+        JR      NZ,DesktopInvalidBam
+        JR      DesktopValidateBamNext
+DesktopValidateDirectoryTrack:
+        LD      A,(DesktopBamDirectoryTrack)
+        DEC     A
+        CP      B
+        JR      NZ,DesktopValidateBamNext
+        PUSH    HL
+        CALL    DesktopBamBytesZero
+        POP     HL
+        JR      NZ,DesktopInvalidBam
+        JR      DesktopValidateBamNext
+DesktopValidateUnusedTrack:
+        PUSH    HL
+        CALL    DesktopBamBytesZero
+        POP     HL
+        JR      NZ,DesktopInvalidBam
+DesktopValidateBamNext:
+        PUSH    HL
+        LD      HL,DesktopBamTrack
+        INC     (HL)
+        LD      A,(HL)
+        CP      40
+        JR      NZ,DesktopValidateBamCheckEnd
+        POP     HL
+        LD      HL,DISK_BAM2
+        JR      DesktopValidateBamSourceReady
+DesktopValidateBamCheckEnd:
+        POP     HL
+DesktopValidateBamSourceReady:
+        LD      A,(DesktopBamTrack)
+        CP      80
+        JR      NZ,DesktopValidateBamTrack
+        XOR     A
+        RET
+DesktopInvalidBam:
+        LD      A,FS_ERR_BAD_BAM
+        SCF
+        RET
+DesktopBamBytesZero:
+        LD      HL,DesktopBamBytes
+        LD      B,5
+        XOR     A
+DesktopBamBytesZeroLoop:
+        OR      (HL)
+        INC     HL
+        DJNZ    DesktopBamBytesZeroLoop
+        RET
+        ENDIF
+DesktopDrawVolume:
+        IFDEF DESKTOP_SELFTEST
+        RET
+        ELSE
+        LD      A,SET_REVERSE
+        LD      (currentMode),A
+        LD      HL,204
+        LD      (rightMargin),HL
+        LD      HL,DesktopVolumeName
+        LD      (R0L),HL
+        LD      HL,100
+        LD      (R11L),HL
+        LD      A,14
+        LD      (R1H),A
+        CALL    PutString
+        LD      HL,319
+        LD      (rightMargin),HL
+        LD      HL,DesktopFreeUnknown
+        LD      A,(DesktopBamValid)
+        OR      A
+        JR      Z,DesktopDrawFree
+        LD      HL,DesktopFreeText
+DesktopDrawFree:
+        LD      (R0L),HL
+        LD      HL,210
+        LD      (R11L),HL
+        LD      A,14
+        LD      (R1H),A
+        CALL    PutString
+        XOR     A
+        LD      (currentMode),A
+        RET
+        ENDIF
+
+        IFNDEF DESKTOP_SELFTEST
+DesktopDrawCloseButton:
+        LD      HL,301
+        LD      (R3L),HL
+        LD      HL,317
+        LD      (R4L),HL
+        LD      A,1
+        LD      (R2L),A
+        LD      A,17
+        LD      (R2H),A
+        LD      B,0FFH
+        CALL    FrameRectangle
+        LD      HL,DesktopCloseText
+        LD      (R0L),HL
+        LD      HL,306
+        LD      (R11L),HL
+        LD      A,14
+        LD      (R1H),A
+        JP      PutString
+
+DesktopDrawFolder:
+        LD      HL,138
+        LD      (R3L),HL
+        LD      HL,163
+        LD      (R4L),HL
+        LD      A,62
+        LD      (R2L),A
+        LD      A,71
+        LD      (R2H),A
+        LD      B,0FFH
+        CALL    FrameRectangle
+        LD      HL,132
+        LD      (R3L),HL
+        LD      HL,187
+        LD      (R4L),HL
+        LD      A,69
+        LD      (R2L),A
+        LD      A,103
+        LD      (R2H),A
+        LD      B,0FFH
+        CALL    FrameRectangle
+        LD      HL,DesktopVolumeName
+        LD      A,(HL)
+        OR      A
+        JR      NZ,DesktopDrawFolderName
+        LD      HL,DesktopDiskLabel
+DesktopDrawFolderName:
+        LD      (R0L),HL
+        LD      HL,112
+        LD      (R11L),HL
+        LD      A,112
+        LD      (R1H),A
+        CALL    PutString
+        LD      HL,DesktopOpenHint
+        LD      (R0L),HL
+        LD      HL,97
+        LD      (R11L),HL
+        LD      A,136
+        LD      (R1H),A
+        JP      PutString
+
+DesktopOpenFolder:
+        LD      A,1
+        LD      (DesktopWindowOpen),A
+        XOR     A
+        LD      (DesktopClickValid),A
+DesktopFolderOpened:
+        CALL    MouseHide
+        JP      DesktopDraw
+
+DesktopCloseFolder:
+        XOR     A
+        LD      (DesktopWindowOpen),A
+        LD      (DesktopClickValid),A
+DesktopFolderClosed:
+        CALL    MouseHide
+        JP      DesktopDraw
+        ENDIF
 
 DesktopTrimName:
         LD      HL,DesktopNameBuffer+DESKTOP_NAME_SIZE-1
@@ -342,22 +861,141 @@ DesktopInitInput:
 DesktopKeyHandler:
         LD      A,(KEYDATA)
         CP      00DH
-        JP      Z,DesktopActivate
+        JR      NZ,DesktopKeyNotEnter
+        IFNDEF DESKTOP_SELFTEST
+        LD      A,(DesktopWindowOpen)
+        OR      A
+        JP      Z,DesktopOpenFolder
+        ENDIF
+        JP      DesktopActivate
+DesktopKeyNotEnter:
         XOR     A
         LD      (DesktopClickValid),A
         LD      A,(KEYDATA)
+        IFNDEF DESKTOP_SELFTEST
+        CP      01BH
+        JP      Z,DesktopEscapeKey
+        LD      A,(DesktopWindowOpen)
+        OR      A
+        RET     Z
+        LD      A,(KEYDATA)
+        CP      'R'
+        JP      Z,DesktopRefreshKey
+        CP      'r'
+        JP      Z,DesktopRefreshKey
+        ENDIF
+        IFNDEF DESKTOP_SELFTEST
+        CP      'N'
+        JP      Z,DesktopNextPage
+        CP      'n'
+        JP      Z,DesktopNextPage
+        CP      'P'
+        JP      Z,DesktopPreviousPage
+        CP      'p'
+        JP      Z,DesktopPreviousPage
+        ENDIF
         CP      010H
-        JR      Z,DesktopKeyUp
+        JP      Z,DesktopKeyUp
         CP      011H
-        JR      Z,DesktopKeyDown
+        JP      Z,DesktopKeyDown
         CP      008H
-        JR      Z,DesktopKeyLeft
+        JP      Z,DesktopKeyLeft
         CP      01EH
-        JR      Z,DesktopKeyRight
+        JP      Z,DesktopKeyRight
         CP      012H
         RET     NZ
         XOR     A
         JP      DesktopTrySelection
+
+        IFNDEF DESKTOP_SELFTEST
+DesktopEscapeKey:
+        LD      A,(DesktopWindowOpen)
+        OR      A
+        JP      NZ,DesktopCloseFolder
+        RET
+
+DesktopRefreshKey:
+        IFNDEF DESKTOP_SELFTEST
+        LD      A,(DesktopSelection)
+        LD      B,A
+        LD      A,(DesktopCount)
+        CP      B
+        JR      C,DesktopRefreshNoSelection
+        JR      Z,DesktopRefreshNoSelection
+        LD      A,B
+        CALL    DesktopItemAddress
+        LD      DE,OFF_FNAME
+        ADD     HL,DE
+        LD      DE,DesktopSavedName
+        LD      BC,DESKTOP_NAME_SIZE
+        LDIR
+        LD      A,1
+        LD      (DesktopRestoreSelection),A
+        JR      DesktopRefreshRun
+DesktopRefreshNoSelection:
+        XOR     A
+        LD      (DesktopRestoreSelection),A
+DesktopRefreshRun:
+        CALL    DesktopRefreshDisk
+        XOR     A
+        LD      (DesktopError),A
+        LD      (DesktopErrorKind),A
+        CALL    MouseHide
+        JP      DesktopDraw
+        ENDIF
+
+DesktopNextPage:
+        LD      A,(DesktopOverflow)
+        OR      A
+        RET     Z
+        LD      HL,(DesktopPageOffset)
+        LD      DE,DESKTOP_MAX_ITEMS
+        ADD     HL,DE
+        JR      DesktopChangePage
+DesktopPreviousPage:
+        LD      HL,(DesktopPageOffset)
+        LD      A,H
+        OR      L
+        RET     Z
+        LD      DE,DESKTOP_MAX_ITEMS
+        OR      A
+        SBC     HL,DE
+DesktopChangePage:
+        LD      (DesktopPageOffset),HL
+        CALL    DesktopLoadItems
+        LD      A,(DesktopDiskError)
+        OR      A
+        JR      NZ,DesktopPageSelection
+        LD      A,(DesktopCount)
+        OR      A
+        JR      NZ,DesktopPageSelection
+        LD      HL,(DesktopPageOffset)
+        LD      A,H
+        OR      L
+        JR      Z,DesktopPageSelection
+        LD      HL,0
+        LD      (DesktopPageOffset),HL
+        CALL    DesktopLoadItems
+DesktopPageSelection:
+        LD      A,0FFH
+        LD      (DesktopSelection),A
+        LD      A,(DesktopCount)
+        OR      A
+        JR      Z,DesktopPageDraw
+        XOR     A
+        LD      (DesktopSelection),A
+DesktopPageDraw:
+        XOR     A
+        LD      (DesktopError),A
+        LD      (DesktopErrorKind),A
+        LD      A,(DesktopDiskError)
+        OR      A
+        JR      NZ,DesktopPageRedraw
+        LD      (GEOS_ERROR_CODE),A
+DesktopPageRedraw:
+        CALL    MouseHide
+        JP      DesktopDraw
+        ENDIF
 
 DesktopKeyUp:
         LD      A,(DesktopSelection)
@@ -407,8 +1045,23 @@ DesktopMouseHandler:
         JR      Z,DesktopMousePress
         LD      A,1
         LD      (DesktopClickReleased),A
+DesktopMouseReleased:
         RET
 DesktopMousePress:
+        IFNDEF DESKTOP_SELFTEST
+        LD      A,(DesktopWindowOpen)
+        OR      A
+        JR      Z,DesktopMouseCheckItems
+        LD      A,(MOUSEYPOS)
+        CP      18
+        JR      NC,DesktopMouseCheckItems
+        LD      HL,(MOUSEXPOS)
+        LD      DE,300
+        OR      A
+        SBC     HL,DE
+        JP      NC,DesktopCloseFolder
+DesktopMouseCheckItems:
+        ENDIF
         CALL    DesktopHitTest
         CP      0FFH
         JR      NZ,DesktopMouseHit
@@ -445,11 +1098,21 @@ DesktopMouseHit:
         JR      NC,DesktopFirstClick
         XOR     A
         LD      (DesktopClickValid),A
+        IFNDEF DESKTOP_SELFTEST
+        LD      A,(DesktopClickItem)
+        CP      0FEH
+        JP      Z,DesktopOpenFolder
+        ENDIF
         JP      DesktopActivate
 DesktopFirstClick:
         LD      A,(DesktopClickCurrent)
         LD      (DesktopClickItem),A
+        IFNDEF DESKTOP_SELFTEST
+        CP      0FEH
+        JR      Z,DesktopRecordClick
+        ENDIF
         CALL    DesktopSetSelection
+DesktopRecordClick:
         CALL    GetTick
         LD      (DesktopClickTick),HL
         LD      (DesktopClickTick+2),DE
@@ -457,6 +1120,7 @@ DesktopFirstClick:
         LD      (DesktopClickValid),A
         XOR     A
         LD      (DesktopClickReleased),A
+DesktopClickRecorded:
         RET
 
 ; Launch from the saved directory entry. Applications exit via EnterDesktop;
@@ -470,6 +1134,10 @@ DesktopActivate:
         CP      B
         RET     C
         RET     Z
+        IFDEF DESKTOP_IMAGE_BUILD
+        CALL    DesktopVerifySelection
+        JR      C,DesktopActivationStale
+        ENDIF
         LD      A,B
         CALL    DesktopItemAddress
         LD      (R9L),HL
@@ -535,6 +1203,53 @@ DesktopReportError:
         CALL    MouseHide
         JP      DesktopDraw
 
+        IFDEF DESKTOP_IMAGE_BUILD
+DesktopActivationStale:
+        LD      A,3
+        LD      (DesktopErrorKind),A
+        CALL    MouseHide
+        JP      DesktopDraw
+
+DesktopVerifySelection:
+        LD      A,(DesktopSelection)
+        CALL    DesktopItemAddress
+        LD      DE,DesktopLaunchEntry
+        LD      BC,FS_ENTRY_SIZE
+        LDIR
+        LD      HL,DesktopLaunchEntry+OFF_FNAME
+        LD      DE,DesktopSavedName
+        LD      BC,DESKTOP_NAME_SIZE
+        LDIR
+        LD      A,1
+        LD      (DesktopRestoreSelection),A
+        CALL    DesktopRefreshDisk
+        LD      A,(DesktopDiskError)
+        OR      A
+        JR      NZ,DesktopVerifyFailed
+        LD      A,(DesktopSelection)
+        CP      0FFH
+        JR      Z,DesktopVerifyChanged
+        CALL    DesktopItemAddress
+        EX      DE,HL
+        LD      HL,DesktopLaunchEntry
+        LD      B,FS_ENTRY_SIZE
+DesktopVerifyEntry:
+        LD      A,(DE)
+        CP      (HL)
+        JR      NZ,DesktopVerifyChanged
+        INC     DE
+        INC     HL
+        DJNZ    DesktopVerifyEntry
+        OR      A
+        RET
+DesktopVerifyChanged:
+        LD      A,1
+        LD      (DesktopMediaChanged),A
+DesktopVerifyFailed:
+        SCF
+        RET
+        ENDIF
+
 DesktopFindSavedSelection:
         LD      A,(DesktopRestoreSelection)
         OR      A
@@ -565,6 +1280,29 @@ DesktopFindSavedNext:
         RET
 
 DesktopHitTest:
+        IFNDEF DESKTOP_SELFTEST
+        LD      A,(DesktopWindowOpen)
+        OR      A
+        JR      NZ,DesktopHitTestItems
+        LD      A,(MOUSEYPOS)
+        CP      58
+        JR      C,DesktopHitMiss
+        CP      119
+        JR      NC,DesktopHitMiss
+        LD      HL,(MOUSEXPOS)
+        LD      DE,128
+        OR      A
+        SBC     HL,DE
+        JR      C,DesktopHitMiss
+        LD      HL,(MOUSEXPOS)
+        LD      DE,192
+        OR      A
+        SBC     HL,DE
+        JR      NC,DesktopHitMiss
+        LD      A,0FEH
+        RET
+DesktopHitTestItems:
+        ENDIF
         LD      A,(MOUSEYPOS)
         CP      25
         JR      C,DesktopHitMiss
@@ -790,23 +1528,53 @@ DesktopInputSelfTestDone:
         ENDIF
 
 DesktopTitle:   DB      "GEOS DESKTOP",0
+        IFNDEF DESKTOP_SELFTEST
+DesktopCloseText: DB    "X",0
+DesktopDiskLabel: DB    "GEOS DISK",0
+DesktopOpenHint: DB     "ENTER/DOUBLE CLICK",0
+DesktopWindowOpen: DB   0
+DesktopMediaChanged: DB 0
+DesktopFreeText: DB     "FREE:"
+DesktopFreeDigits: DB   "0000",0
+DesktopFreeUnknown: DB  "FREE:?",0
+DesktopVolumeName: DS   17
+DesktopBamTrack: DB     0
+DesktopBamValid: DB     0
+        IFNDEF DESKTOP_SELFTEST
+DesktopBamLimit: DB      0
+DesktopBamDirectoryTrack: DB 0
+DesktopBamBytes: DS      5
+        ENDIF
+        IFDEF DESKTOP_IMAGE_BUILD
+DesktopLaunchEntry: DS   FS_ENTRY_SIZE
+        ENDIF
+        ENDIF
 DesktopEmptyText:
                 DB      "NO FILES",0
 DesktopReadErrorText:
                 DB      "DISK READ ERROR",0
+DesktopDirectoryErrorText:
+                DB      "INVALID DIRECTORY",0
 DesktopInvalidDiskText:
                 DB      "NOT A GEOS DISK",0
 DesktopNoDriveText:
                 DB      "DRIVE UNAVAILABLE",0
 DesktopMoreText:
-                DB      "MORE FILES NOT SHOWN",0
+                DB      "P: PREV  N: NEXT  ESC: CLOSE",0
 DesktopUnsupportedText:
                 DB      "UNSUPPORTED FILE TYPE",0
+DesktopChangedText:
+                DB      "DISK CHANGED - SELECT AGAIN",0
 DesktopLoadErrorText:
                 DB      "FILE LAUNCH FAILED",0
 
 DesktopCount:       DB 0
 DesktopOverflow:    DB 0
+        IFNDEF DESKTOP_SELFTEST
+DesktopPageOffset:  DW 0
+DesktopSkip:        DW 0
+DesktopLocateIndex: DB 0
+        ENDIF
 DesktopDrawnFlag:   DB 0
 DesktopCurrentIndex: DB 0
 DesktopSelection:   DB 0FFH

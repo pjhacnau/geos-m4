@@ -344,6 +344,8 @@ NotGeosDisk:
 OpenDisk:
         XOR     A
         LD      (GEOS_DISK_STATE),A
+        LD      A,80
+        LD      (DiskTracks),A
         CALL    GetDirHead
         JR      C,OpenDone
         CALL    ChkDkGEOS
@@ -418,10 +420,15 @@ ComparePattern:
         INC     HL
         INC     DE
         DJNZ    ComparePattern
-        LD      A,41            ; LS-DOS directory cylinder 40, sector 0 = GAT
+        LD      A,1
         LD      (R1L),A
         XOR     A
         LD      (R1H),A
+        CALL    ReadBlock
+        JR      C,SelfIoError
+        LD      A,(SELFTEST_OUT+2) ; boot sector's LS-DOS directory cylinder
+        INC     A               ; GEOS tracks are one-based
+        LD      (R1L),A
         CALL    ReadBlock
         JR      C,SelfIoError
         LD      A,(SELFTEST_OUT+0CBH)

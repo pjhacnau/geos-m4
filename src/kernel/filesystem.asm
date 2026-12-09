@@ -11,7 +11,8 @@
 ;             returns the allocated block in R1L/R1H.
 ;   NxtBlkAlloc: continues the scan after R1L/R1H and returns the next block.
 ;   Get1stDirEntry/GetNextDirEntry: R5 points at FS_ENTRY on success;
-;     carry with FS_ERR_FILE_NOT_FOUND at end, or the ReadBlock error.
+;     carry with FS_ERR_FILE_NOT_FOUND at end, FS_ERR_DIR_CYCLE for cycles,
+;     or the ReadBlock error.
 ;   FindFile: R0 points to a 16-byte padded name; R5 points at the entry.
 ;   ReadFile/WriteFile: R1 = first block, R7 = buffer, R2 = byte count.
 ;   FollowChain: R1 = first block, R3 = word array for track/sector pairs.
@@ -197,6 +198,12 @@ Get1stDirEntry:
         LD      (FsDirTrack),A
         LD      A,FS_DIR_FIRST
         LD      (FsDirSector),A
+        LD      HL,(FsDirTrack)
+        LD      (FsDirCheckpoint),HL
+        LD      HL,1
+        LD      (FsDirPower),HL
+        DEC     HL
+        LD      (FsDirDistance),HL
         XOR     A
         LD      (FsDirIndex),A
         CALL    FsLoadDir
@@ -206,6 +213,7 @@ Get1stDirEntry:
 GetNextDirEntry:
         CALL    FsRequireDisk
         RET     C
+FsAdvanceDirEntry:
         LD      A,(FsDirIndex)
         INC     A
         LD      (FsDirIndex),A
@@ -217,6 +225,25 @@ GetNextDirEntry:
         JR      Z,FsDirFail
         LD      A,(FS_BLOCK+1)
         LD      (FsDirSector),A
+        LD      HL,(FsDirTrack)
+        LD      DE,(FsDirCheckpoint)
+        OR      A
+        SBC     HL,DE
+        JR      Z,FsDirCycle
+        LD      HL,(FsDirDistance)
+        INC     HL
+        LD      (FsDirDistance),HL
+        LD      DE,(FsDirPower)
+        OR      A
+        SBC     HL,DE
+        JR      NZ,FsNextDirBlock
+        LD      HL,(FsDirTrack)
+        LD      (FsDirCheckpoint),HL
+        LD      HL,(FsDirPower)
+        ADD     HL,HL
+        LD      (FsDirPower),HL
+        LD      HL,0
+        LD      (FsDirDistance),HL
 FsNextDirBlock:
         XOR     A
         LD      (FsDirIndex),A
@@ -252,7 +279,11 @@ FsFindLiveEntry:
         XOR     A
         RET
 FsSkipEntry:
-        JP      GetNextDirEntry
+        JP      FsAdvanceDirEntry
+FsDirCycle:
+        LD      A,FS_ERR_DIR_CYCLE
+        SCF
+        RET
 FsDirFail:
         LD      A,FS_ERR_FILE_NOT_FOUND
         SCF
@@ -1282,4 +1313,10 @@ FsReadLimit      EQU FsScanTrack+12
 FsCopyCount      EQU FsScanTrack+14
 FsReadUnlimited  EQU FsScanTrack+16
 FsReadLimited    EQU FsScanTrack+17
-FsSnapshotEnd    EQU FsScanTrack+18
+FsDirCheckpoint  EQU FsScanTrack+18
+FsDirPower       EQU FsScanTrack+20
+FsDirDistance    EQU FsScanTrack+22
+FsSnapshotEnd    EQU FsScanTrack+24
+        IF FsSnapshotEnd > KEYDATA
+        ERROR   filesystem state overlaps keyboard data
+        ENDIF
