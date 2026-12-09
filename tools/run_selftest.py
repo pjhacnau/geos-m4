@@ -20,8 +20,8 @@ from pathlib import Path
 
 from dmk import Dmk
 
-XTRS = Path(os.environ.get("XTRS", "~/TRS80/xtrs/xtrs-4.9d/xtrs")).expanduser()
-ROM = Path(os.environ.get("XTRS_ROM", "~/TRS80/xtrs/rom/model4.rom")).expanduser()
+XTRS = Path(os.environ.get("XTRS", "/usr/local/sbin/xtrs")).expanduser()
+ROM = Path(os.environ.get("XTRS_ROM", "/usr/local/share/xtrs/rom/model4.rom")).expanduser()
 LISTING = Path("build/geos-m4.lst")
 
 
