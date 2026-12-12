@@ -3,10 +3,33 @@
 
 import sys
 import unittest
+from hashlib import sha256
 from pathlib import Path
 
 from build_dmk import blank_disk
 from dmk import Dmk, crc16
+
+
+class BootTemplateTest(unittest.TestCase):
+    def test_sanitized_template(self):
+        path = Path(__file__).resolve().parents[1] / "disk/boot-template.dmk"
+        raw = path.read_bytes()
+        disk = Dmk(raw)
+        self.assertEqual((disk.cylinders, disk.sides), (40, 2))
+        boot = b"".join(disk.lread(0, sector) for sector in range(16))
+        self.assertEqual(
+            sha256(boot).hexdigest(),
+            "c25301bf1097c2bbe4968bba595ed6bba0ca54c17670a6be0d8df4a68b2c8d49",
+        )
+        for cyl in range(40):
+            for side in range(2):
+                for sector in range(18):
+                    if cyl == 0 and side == 0 and sector < 16:
+                        continue
+                    offset, _ = disk.locate(cyl, side, sector)
+                    self.assertEqual(bytes(disk.image[offset:offset + 256]), bytes(256),
+                                     (cyl, side, sector))
+        self.assertEqual(bytes(blank_disk(raw).image), raw)
 
 
 class CleanDiskTest(unittest.TestCase):

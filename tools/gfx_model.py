@@ -12,10 +12,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cursor_shape
 import gen_font
+import gen_patterns
 
-root = Path(__file__).resolve().parents[2]
-PATS = [int(l.split("%")[1][:8], 2) for l in
-        (root / "geos/kernal/patterns/patterns.s").read_text().splitlines() if ".byte" in l and "%" in l]
+PATS = gen_patterns.load()
 
 SETPAT, RECT, FRAME, INVRECT, HLINE, INVLINE, VLINE, LINE, POINT, END, TEST, MPOS, MOFF, MREF, MPHYS, TXMODE, TXPOS, PCHAR, TXWIN, PSTR, TXSZ = range(21)
 FONT = gen_font.load()

@@ -10,7 +10,6 @@ from pathlib import Path
 from extract_desktop_image import BASE, LIMIT, extract
 from set_cmd_start import check_load_range
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "MTK"))
 from cmdfile import records
 
 

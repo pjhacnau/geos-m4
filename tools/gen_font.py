@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
-"""Extract the original BSW/9 system font from the GEOS sources.
+"""Generate the BSW/9 system font include from the extracted resource.
 
 `gen_font.py OUT.inc` writes it as Z80 data (label BSWFont). `load()` returns
 the raw bytes for the Python reference model.
 Header: baseline, setWidth (word), height, indexOff (word), cardOff (word);
 the index table holds each character's first bit column in the card strip.
 """
-import re
 import sys
 from pathlib import Path
 
-SRC = Path(__file__).resolve().parents[2] / "geos/kernal/bswfont/bswfont.s"
+SRC = Path(__file__).resolve().parents[1] / "resources/bsw9-font.bin"
 
 
 def load():
-    text = SRC.read_text().split("\n.else\n", 1)[1].split("\n.endif", 1)[0]
-    return bytes(int(h, 16) for h in re.findall(r"\$([0-9a-f]{2})", text))
+    return SRC.read_bytes()
 
 
 def emit(path):

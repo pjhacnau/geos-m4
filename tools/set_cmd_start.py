@@ -4,7 +4,6 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "MTK"))
 from cmdfile import records
 
 # GEOS applications own $0000-$7F3F, the bounce buffer is $7F80-$7FFF and

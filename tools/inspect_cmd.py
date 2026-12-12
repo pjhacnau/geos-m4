@@ -2,9 +2,7 @@
 """Print the address map of a TRS-80 CMD image."""
 
 import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "MTK"))
 from cmdfile import records
 
 

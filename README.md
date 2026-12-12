@@ -36,21 +36,23 @@ The output is written to `build/`:
 `make check` parses the DMK the way `LBOOT` does and verifies extents, GAT,
 load addresses and the transfer address. The image is 40-cylinder,
 double-sided, with its directory on cylinder 20. The default boot source is
-`LD4-631.DSK`; its 16 `BOOT/SYS` sectors are retained byte-for-byte.
+`disk/boot-template.dmk`; its 16 `BOOT/SYS` sectors are retained byte-for-byte
+from `LD4-631.DSK`.
 
-The DMK builder requires a 40-cylinder LS-DOS DMK boot source. It constructs
-fresh formatted tracks and directory metadata instead of retaining the
-template's other files or unallocated data. Set `BOOT_IMAGE` to use a
-different compatible source.
+The included template is a 40-cylinder, double-sided DMK containing only
+those boot sectors; all other sector data is zero and track gaps are freshly
+formatted. It is a build input, not a standalone bootable system disk. The
+builder creates fresh directory metadata and GEOS files. Set `BOOT_IMAGE` to
+use a different compatible 40-cylinder LS-DOS DMK source.
 
 ## LS-DOS boot code and redistribution
 
-The supplied DMK contains the 16 sectors of `BOOT/SYS` from
-`TRS80_LSDOS631L/LSDOS631L/LD4-631.DSK`, unchanged. The ROM loads its boot
-sector; the LS-DOS loader then loads the GEOS kernel from `SYS0/SYS`. GEOS
-does not use the LS-DOS filesystem at runtime. `DIR/SYS` is newly generated
-disk metadata, not copied executable code. Other files and unused data from
-the source disk are not copied.
+The boot template and generated DMK contain the 16 sectors of
+`BOOT/SYS` from `TRS80_LSDOS631L/LSDOS631L/LD4-631.DSK`, unchanged. The
+ROM loads its boot sector; the LS-DOS loader then loads the GEOS kernel from
+`SYS0/SYS`. GEOS does not use the LS-DOS filesystem at runtime. `DIR/SYS` is
+newly generated disk metadata, not copied executable code. Other files and
+unused data from the source disk are not copied.
 
 The local `BOOT/SYS` differs from the disk in Tim Mann's
 [LS-DOS 6.3.1H archive](https://www.tim-mann.org/trs80/ld4-631.zip) in ten
@@ -91,12 +93,26 @@ describe the upstream distribution; those files are not included here.
 
 ## GEOS Fonts and redistribution
 
-The BSW/9 font from the original GEOS system is included here.  It was 
-extracted from the project at https://github.com/mist64/geos The original
-GEOS download provided at https://cbmfiles.com/geos/index.php indicates that
-"The printer drivers and fonts may also be freely passed around", whether
-this covers a font in the source (`kernal/640/bswfont80.s`) is not 100% 
-clear; I am happy to replace it if someone requests it.
+The BSW/9 font from the original GEOS system is included here. It was
+extracted from https://github.com/mist64/geos. The original GEOS download at
+https://cbmfiles.com/geos/index.php indicates that "The printer drivers and
+fonts may also be freely passed around"; whether this covers this particular
+source font is not completely clear. I am happy to replace it if requested.
+
+The build uses two byte-for-byte data extracts in `resources/`, rather than
+requiring a separate GEOS source checkout:
+
+* `bsw9-font.bin` contains the bytes from the `.else` (original BSW/9) branch
+  of `kernal/bswfont/bswfont.s`.
+* `geos-patterns.bin` contains the 34 eight-byte patterns from
+  `kernal/patterns/patterns.s`.
+
+Both were extracted from the GEOS source at revision
+`617efdc7191eda14eaf699d317e66d5bda68c039`. The font and pattern generators
+turn these resources into `src/kernel/font.inc` and `patterns.inc`; the
+graphics self-test uses the same resources. The font redistribution
+qualification above still applies; no separate redistribution permission for
+the patterns has been established here.
 
 ## Hardware scope
 

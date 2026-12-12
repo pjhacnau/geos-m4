@@ -7,7 +7,7 @@ TOOLS    := tools
 KERNEL_CMD := $(BUILD)/geos-m4.cmd
 DESKTOP_SYS := $(BUILD)/desktop.sys
 DMK        := $(BUILD)/geos-m4.dmk
-BOOT_IMAGE ?= ../TRS80_LSDOS631L/LSDOS631L/LD4-631.DSK
+BOOT_IMAGE ?= disk/boot-template.dmk
 LEGACY_DESKTOP ?= 0
 
 .PHONY: all clean check selftest banktest diskopentest filetest productionlaunch productiondesktop desktoplaunch directorytest desktopimage loadabletest desktoppagingtest
@@ -18,7 +18,7 @@ all: $(KERNEL_CMD) $(DMK)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-KERNEL_INPUTS := $(SRC)/kernel/geos_m4.asm $(SRC)/include/platform.inc $(SRC)/include/geos.inc $(SRC)/kernel/disk.asm $(SRC)/kernel/filesystem.asm $(SRC)/kernel/launch.asm $(SRC)/kernel/desktop.asm $(SRC)/kernel/desktop_manager.asm $(SRC)/kernel/desktop_load_test.asm $(SRC)/kernel/desktop_launch_test.asm $(SRC)/kernel/bank.asm $(SRC)/kernel/common.asm $(SRC)/kernel/interrupt.asm $(SRC)/kernel/keyboard.asm $(SRC)/kernel/graphics.asm $(SRC)/kernel/mouse.asm $(SRC)/kernel/text.asm $(SRC)/kernel/screen.asm $(SRC)/kernel/bitmap.asm $(SRC)/kernel/sprites.asm $(SRC)/kernel/font.inc $(SRC)/kernel/cursor.inc $(SRC)/kernel/patterns.inc $(SRC)/kernel/gfxscene.inc $(TOOLS)/set_cmd_start.py
+KERNEL_INPUTS := $(SRC)/kernel/geos_m4.asm $(SRC)/include/platform.inc $(SRC)/include/geos.inc $(SRC)/kernel/disk.asm $(SRC)/kernel/filesystem.asm $(SRC)/kernel/launch.asm $(SRC)/kernel/desktop.asm $(SRC)/kernel/desktop_manager.asm $(SRC)/kernel/desktop_load_test.asm $(SRC)/kernel/desktop_launch_test.asm $(SRC)/kernel/bank.asm $(SRC)/kernel/common.asm $(SRC)/kernel/interrupt.asm $(SRC)/kernel/keyboard.asm $(SRC)/kernel/graphics.asm $(SRC)/kernel/mouse.asm $(SRC)/kernel/text.asm $(SRC)/kernel/screen.asm $(SRC)/kernel/bitmap.asm $(SRC)/kernel/sprites.asm $(SRC)/kernel/font.inc $(SRC)/kernel/cursor.inc $(SRC)/kernel/patterns.inc $(SRC)/kernel/gfxscene.inc $(TOOLS)/set_cmd_start.py $(TOOLS)/cmdfile.py
 
 ifeq ($(LEGACY_DESKTOP),1)
 $(KERNEL_CMD): $(KERNEL_INPUTS) | $(BUILD)
@@ -30,13 +30,16 @@ $(KERNEL_CMD) $(DESKTOP_SYS) &: $(KERNEL_INPUTS) $(TOOLS)/package_desktop.py $(T
 	$(PYTHON) $(TOOLS)/package_desktop.py $(BUILD)/desktop-layout.cmd $(BUILD)/geos-m4.lst $(KERNEL_CMD) $(DESKTOP_SYS)
 endif
 
-$(SRC)/kernel/font.inc: $(TOOLS)/gen_font.py
+$(SRC)/kernel/font.inc: $(TOOLS)/gen_font.py resources/bsw9-font.bin
 	$(PYTHON) $(TOOLS)/gen_font.py $@
 
 $(SRC)/kernel/cursor.inc: $(TOOLS)/cursor_shape.py
 	$(PYTHON) $(TOOLS)/cursor_shape.py $@
 
-$(SRC)/kernel/gfxscene.inc: $(TOOLS)/gfx_model.py
+$(SRC)/kernel/patterns.inc: $(TOOLS)/gen_patterns.py resources/geos-patterns.bin
+	$(PYTHON) $(TOOLS)/gen_patterns.py $@
+
+$(SRC)/kernel/gfxscene.inc: $(TOOLS)/gfx_model.py $(TOOLS)/gen_font.py $(TOOLS)/gen_patterns.py $(TOOLS)/cursor_shape.py resources/bsw9-font.bin resources/geos-patterns.bin
 	$(PYTHON) $(TOOLS)/gfx_model.py asm $@
 
 $(DMK): $(KERNEL_CMD) $(if $(filter 0,$(LEGACY_DESKTOP)),$(DESKTOP_SYS)) $(BOOT_IMAGE) $(TOOLS)/build_dmk.py | $(BUILD)
@@ -45,6 +48,7 @@ $(DMK): $(KERNEL_CMD) $(if $(filter 0,$(LEGACY_DESKTOP)),$(DESKTOP_SYS)) $(BOOT_
 
 check: $(KERNEL_CMD) $(DMK)
 	$(PYTHON) $(TOOLS)/test_boot_ranges.py
+	$(PYTHON) $(TOOLS)/test_resources.py
 	$(PYTHON) $(TOOLS)/test_clean_dmk.py $(BOOT_IMAGE) $(DMK)
 	$(PYTHON) $(TOOLS)/inspect_cmd.py $(KERNEL_CMD)
 	$(PYTHON) $(TOOLS)/check_dmk.py $(DMK) $(KERNEL_CMD)
