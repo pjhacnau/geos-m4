@@ -2,6 +2,7 @@
 ; host runner; application startup and EnterDesktop retain production semantics.
 DesktopLaunchTestRun:
         EI
+        CALL    DesktopOpenFolder
         LD      A,1
         LD      (DesktopLaunchTestResult),A
         LD      A,00DH

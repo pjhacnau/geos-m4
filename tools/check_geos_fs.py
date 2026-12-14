@@ -5,7 +5,7 @@ import sys
 import binascii
 from pathlib import Path
 
-from build_dmk import GEOS_DEMO_FILES
+from build_dmk import DEMO_FILE_ICON, GEOS_DEMO_FILES
 from dmk import Dmk
 
 
@@ -57,6 +57,8 @@ def main() -> int:
                 raise SystemExit(f"FAIL: demo file {name!r} block is repeated or free")
             used.add((track, sector))
         header = dmk.lread(header_track - 1, header_sector)
+        if header[:5] != b"\x00\xff\x03\x15\xbf" or header[5:68] != DEMO_FILE_ICON:
+            raise SystemExit(f"FAIL: demo file {name!r} icon mismatch")
         if header[77:93] != name.ljust(16, b" "):
             raise SystemExit(f"FAIL: demo file {name!r} header name mismatch")
         data = dmk.lread(data_track - 1, data_sector)

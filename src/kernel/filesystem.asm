@@ -1011,46 +1011,52 @@ FsTestDaCheck:
 FsTestDaCodeLoop:
         LD      A,(DE)
         CP      (HL)
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         INC     HL
         INC     DE
         DJNZ    FsTestDaCodeLoop
         LD      A,(0400H)
         CP      025H
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         LD      A,2
         LD      (FsTestCheck),A
         LD      A,(05FFFH)
         CP      061H
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         LD      A,(GFX_BACK)
         CP      062H
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         LD      A,3
         LD      (FsTestCheck),A
         LD      A,(GFX_BACK+GFX_BUFFER_SIZE-1)
         CP      063H
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         LD      A,(GFX_SHADOW)
         CP      064H
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         LD      A,4
         LD      (FsTestCheck),A
         LD      A,(GFX_SHADOW+GFX_BUFFER_SIZE-1)
         CP      065H
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         LD      A,(SpriteData)
         CP      066H
-        JP      NZ,FsTestDaBad
+        JR      Z,FsTestDaCheckMouse
+FsTestDaBad:
+        LD      A,(FsTestCheck)
+        LD      (GEOS_ERROR_CODE),A
+        SCF
+        RET
+FsTestDaCheckMouse:
         LD      A,5
         LD      (FsTestCheck),A
         LD      A,(MsSave)
         LD      HL,FsTestMsSaved
         CP      (HL)
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         LD      A,(MsShown)
         CP      1
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         LD      A,6
         LD      (FsTestCheck),A
         LD      A,37
@@ -1059,7 +1065,7 @@ FsTestDaCodeLoop:
         OUT     (PORT_GFX_Y),A
         IN      A,(PORT_GFX_DATA)
         CP      069H
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         LD      A,7
         LD      (FsTestCheck),A
         LD      A,40
@@ -1069,20 +1075,20 @@ FsTestDaCodeLoop:
         IN      A,(PORT_GFX_DATA)
         LD      HL,FsTestCursorPixel
         CP      (HL)
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         XOR     A
         OUT     (PORT_GFX_X),A
         OUT     (PORT_GFX_Y),A
         IN      A,(PORT_GFX_DATA)
         CP      03AH
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         LD      A,79
         OUT     (PORT_GFX_X),A
         LD      A,239
         OUT     (PORT_GFX_Y),A
         IN      A,(PORT_GFX_DATA)
         CP      03BH
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         LD      A,8
         LD      (FsTestCheck),A
         CALL    FsTestCompareProbes
@@ -1091,23 +1097,17 @@ FsTestDaCodeLoop:
         LD      (FsTestCheck),A
         LD      A,(DiskFdcCyl)
         CP      0FFH
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         LD      A,(DiskSpun)
         OR      A
-        JP      NZ,FsTestDaBad
+        JR      NZ,FsTestDaBad
         XOR     A
-        RET
-FsTestDaBad:
-        LD      A,(FsTestCheck)
-        LD      (GEOS_ERROR_CODE),A
-        SCF
         RET
 FsTestCaptureProbes:
         LD      HL,FsTestProbeList
         LD      IX,FsTestProbeExpected
         LD      B,FsTestProbeCount
 FsTestCaptureProbeLoop:
-        PUSH    BC
         LD      E,(HL)
         INC     HL
         LD      D,(HL)
@@ -1115,7 +1115,6 @@ FsTestCaptureProbeLoop:
         LD      A,(DE)
         LD      (IX+0),A
         INC     IX
-        POP     BC
         DJNZ    FsTestCaptureProbeLoop
         RET
 FsTestCompareProbes:
@@ -1123,22 +1122,17 @@ FsTestCompareProbes:
         LD      IX,FsTestProbeExpected
         LD      B,FsTestProbeCount
 FsTestCompareProbeLoop:
-        PUSH    BC
         LD      E,(HL)
         INC     HL
         LD      D,(HL)
         INC     HL
         LD      A,(DE)
         CP      (IX+0)
-        JP      NZ,FsTestCompareProbeBad
+        JP      NZ,FsTestDaBad
         INC     IX
-        POP     BC
         DJNZ    FsTestCompareProbeLoop
         OR      A
         RET
-FsTestCompareProbeBad:
-        POP     BC
-        JP      FsTestDaBad
 FsTestDaCaller:
         CALL    LdDeskAcc
         RET

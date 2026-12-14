@@ -206,6 +206,12 @@ GEOS_DEMO_FILES = (
     (b"GEOS INFO", b"Files appear on the desktop."),
 )
 
+DEMO_FILE_ICON = bytes.fromhex(
+    "000000 01ff00 010180 010140 010120 010110 0101f8 "
+    "010008 010008 017c08 010008 017c08 010008 017c08 "
+    "010008 010008 010008 010008 01fff8 000000 000000"
+)
+
 
 def install_geos_demo_files(dmk, bam, directory):
     """Install small sequential files so a fresh image has desktop icons."""
@@ -230,6 +236,8 @@ def install_geos_demo_files(dmk, bam, directory):
 
         header = bytearray(256)
         header[0:2] = bytes((0, 0xFF))
+        header[2:5] = bytes((3, 21, 0xBF))
+        header[5:68] = DEMO_FILE_ICON
         header[68:71] = bytes((0x83, 0, 0))
         start = 0x0400
         end = start + len(payload) - 1

@@ -20,9 +20,15 @@ without losing the current page or selection. The volume remains a flat
 directory, not nested folders. `N` and `P` navigate pages when more than one
 page exists; mouse or keyboard selects an entry, and application and accessory
 types can be launched. The title includes the volume name and BAM-reported
-free blocks. It is not a port of the original deskTop and has no menus,
-dialogs, file management, multi-drive support or verified original-version
-compatibility.
+free blocks. A read-only menu provides refresh and a file-information dialog
+showing the revalidated name, GEOS type and raw directory size field.
+Page icons are loaded from validated 24-by-21 file-header bitmaps; missing,
+malformed or unreadable headers use a built-in document icon and report the
+fallback or read error. The icons are cached until the page is reloaded or the
+disk is refreshed, not automatically updated on an undetected media swap.
+These controls are a project-specific prototype, not verified original
+deskTop behavior. File management, multi-drive support and verified
+original-version compatibility remain unimplemented.
 
 The current media-safety path supports explicit `R`/`r` refresh and revalidates
 the selected 32-byte directory entry from disk before launching. A changed or

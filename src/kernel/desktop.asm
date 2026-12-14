@@ -24,6 +24,9 @@ DesktopEntry:
         LD      (DesktopCount),A
         LD      (DesktopOverflow),A
         LD      (DesktopDrawnFlag),A
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      (DesktopModal),A
+        ENDIF
         IFNDEF DESKTOP_SELFTEST
         LD      HL,0
         LD      (DesktopPageOffset),HL
@@ -79,6 +82,10 @@ DesktopLoadItems:
         LD      (DesktopCount),A
         LD      (DesktopOverflow),A
         LD      (DesktopDiskError),A
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      (DesktopIconFallback),A
+        LD      (DesktopIconError),A
+        ENDIF
         IFNDEF DESKTOP_SELFTEST
         LD      HL,(DesktopPageOffset)
         LD      (DesktopSkip),HL
@@ -136,7 +143,11 @@ DesktopLoadContinue:
         JR      NC,DesktopLoadNext
 DesktopLoadEnd:
         CP      FS_ERR_FILE_NOT_FOUND
+        IFDEF DESKTOP_IMAGE_BUILD
+        JP      Z,DesktopLoadIcons
+        ELSE
         RET     Z
+        ENDIF
 DesktopLoadError:
         LD      (DesktopDiskError),A
         LD      (GEOS_ERROR_CODE),A
@@ -144,6 +155,88 @@ DesktopLoadError:
         LD      (DesktopCount),A
         LD      (DesktopOverflow),A
         RET
+
+        IFDEF DESKTOP_IMAGE_BUILD
+; Cache icons only after the directory scan, leaving its cursor undisturbed.
+DesktopLoadIcons:
+        XOR     A
+        LD      (DesktopIconIndex),A
+DesktopLoadIconLoop:
+        LD      A,(DesktopIconIndex)
+        LD      B,A
+        LD      A,(DesktopCount)
+        CP      B
+        RET     Z
+        LD      A,B
+        CALL    DesktopIconAddress
+        EX      DE,HL
+        LD      HL,DesktopDefaultIcon
+        LD      BC,64
+        LDIR
+        LD      A,(DesktopIconIndex)
+        CALL    DesktopItemAddress
+        LD      DE,OFF_GHDR_PTR
+        ADD     HL,DE
+        LD      A,(HL)
+        OR      A
+        JR      Z,DesktopIconInvalid
+        LD      B,A
+        LD      A,(DiskTracks)
+        CP      B
+        JR      C,DesktopIconInvalid
+        LD      A,B
+        LD      (R1L),A
+        INC     HL
+        LD      A,(HL)
+        CP      DISK_SECTORS
+        JR      NC,DesktopIconInvalid
+        LD      (R1H),A
+        LD      HL,FS_HEADER
+        LD      (R4L),HL
+        CALL    ReadBlock
+        JR      NC,DesktopIconHeader
+        LD      (DesktopIconError),A
+        JR      DesktopIconInvalid
+DesktopIconHeader:
+        LD      HL,FS_HEADER
+        LD      DE,DesktopExpectedIconHeader
+        LD      B,5
+DesktopIconHeaderLoop:
+        LD      A,(DE)
+        CP      (HL)
+        JR      NZ,DesktopIconInvalid
+        INC     HL
+        INC     DE
+        DJNZ    DesktopIconHeaderLoop
+        LD      A,(DesktopIconIndex)
+        CALL    DesktopIconAddress
+        EX      DE,HL
+        LD      HL,FS_HEADER+4
+        LD      BC,64
+        LDIR
+        JR      DesktopIconNext
+DesktopIconInvalid:
+        LD      A,1
+        LD      (DesktopIconFallback),A
+DesktopIconNext:
+        LD      HL,DesktopIconIndex
+        INC     (HL)
+        JR      DesktopLoadIconLoop
+
+; A = visible item index, HL = 64-byte literal bitmap stream.
+DesktopIconAddress:
+        LD      L,A
+        LD      H,0
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        LD      DE,DesktopIcons
+        ADD     HL,DE
+        RET
+        ENDIF
 
         IFNDEF DESKTOP_SELFTEST
 ; Reopen the current volume, validate its allocation map, and rebuild the
@@ -361,6 +454,30 @@ DesktopDrawItems:
 DesktopDrawItemLoop:
         LD      A,(DesktopCurrentIndex)
         CALL    DesktopDrawSelectedCell
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      A,(DesktopCurrentIndex)
+        CALL    DesktopIconAddress
+        LD      (R0L),HL
+        LD      A,(DesktopCurrentIndex)
+        LD      L,A
+        LD      H,0
+        LD      DE,DesktopIconByteLeft
+        ADD     HL,DE
+        LD      A,(HL)
+        LD      (R1L),A
+        LD      A,(DesktopCurrentIndex)
+        LD      L,A
+        LD      H,0
+        LD      DE,DesktopIconTop
+        ADD     HL,DE
+        LD      A,(HL)
+        LD      (R1H),A
+        LD      A,3
+        LD      (R2L),A
+        LD      A,21
+        LD      (R2H),A
+        CALL    BitmapUp
+        ELSE
         LD      A,(DesktopCurrentIndex)
         LD      L,A
         LD      H,0
@@ -385,6 +502,7 @@ DesktopDrawItemLoop:
         LD      (R2H),A
         LD      B,0FFH
         CALL    FrameRectangle
+        ENDIF
 
         LD      A,(DesktopCurrentIndex)
         CALL    DesktopItemAddress
@@ -451,6 +569,16 @@ DesktopItemsDrawn:
         LD      HL,DesktopUnsupportedText
         JR      DesktopDrawStatus
 DesktopDrawMore:
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      A,(DesktopIconError)
+        OR      A
+        LD      HL,DesktopIconReadErrorText
+        JR      NZ,DesktopDrawStatus
+        LD      A,(DesktopIconFallback)
+        OR      A
+        LD      HL,DesktopIconFallbackText
+        JR      NZ,DesktopDrawStatus
+        ENDIF
         LD      HL,DesktopMoreText
 DesktopDrawStatus:
         LD      (R0L),HL
@@ -859,6 +987,11 @@ DesktopInitInput:
         RET
 
 DesktopKeyHandler:
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      A,(DesktopModal)
+        OR      A
+        JP      NZ,DesktopModalKey
+        ENDIF
         LD      A,(KEYDATA)
         CP      00DH
         JR      NZ,DesktopKeyNotEnter
@@ -879,6 +1012,16 @@ DesktopKeyNotEnter:
         OR      A
         RET     Z
         LD      A,(KEYDATA)
+        IFDEF DESKTOP_IMAGE_BUILD
+        CP      'M'
+        JP      Z,DesktopOpenMenu
+        CP      'm'
+        JP      Z,DesktopOpenMenu
+        CP      'I'
+        JP      Z,DesktopShowInfo
+        CP      'i'
+        JP      Z,DesktopShowInfo
+        ENDIF
         CP      'R'
         JP      Z,DesktopRefreshKey
         CP      'r'
@@ -1048,6 +1191,11 @@ DesktopMouseHandler:
 DesktopMouseReleased:
         RET
 DesktopMousePress:
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      A,(DesktopModal)
+        OR      A
+        JP      NZ,DesktopModalMouse
+        ENDIF
         IFNDEF DESKTOP_SELFTEST
         LD      A,(DesktopWindowOpen)
         OR      A
@@ -1056,6 +1204,13 @@ DesktopMousePress:
         CP      18
         JR      NC,DesktopMouseCheckItems
         LD      HL,(MOUSEXPOS)
+        IFDEF DESKTOP_IMAGE_BUILD
+        LD      DE,90
+        OR      A
+        SBC     HL,DE
+        JP      C,DesktopOpenMenu
+        LD      HL,(MOUSEXPOS)
+        ENDIF
         LD      DE,300
         OR      A
         SBC     HL,DE
@@ -1248,6 +1403,211 @@ DesktopVerifyChanged:
 DesktopVerifyFailed:
         SCF
         RET
+        ENDIF
+
+        IFDEF DESKTOP_IMAGE_BUILD
+DesktopOpenMenu:
+        XOR     A
+        LD      (DesktopClickValid),A
+        INC     A
+        LD      (DesktopModal),A
+        CALL    MouseHide
+        CALL    DesktopModalBox
+        LD      HL,DesktopMenuInfoText
+        LD      DE,60
+        LD      A,72
+        CALL    DesktopModalText
+        LD      HL,DesktopMenuRefreshText
+        LD      DE,60
+        LD      A,96
+        CALL    DesktopModalText
+        LD      HL,DesktopMenuCancelText
+        LD      DE,60
+        LD      A,120
+DesktopMenuReady:
+        JP      DesktopModalText
+
+DesktopModalKey:
+        LD      A,(KEYDATA)
+        CP      01BH
+        JP      Z,DesktopDismissModal
+        LD      A,(DesktopModal)
+        CP      2
+        JR      NZ,DesktopMenuKey
+        LD      A,(KEYDATA)
+        CP      00DH
+        JP      Z,DesktopDismissModal
+        RET
+DesktopMenuKey:
+        LD      A,(KEYDATA)
+        CP      00DH
+        JP      Z,DesktopShowInfo
+        CP      'I'
+        JP      Z,DesktopShowInfo
+        CP      'i'
+        JP      Z,DesktopShowInfo
+        CP      'R'
+        JR      Z,DesktopMenuRefresh
+        CP      'r'
+        RET     NZ
+DesktopMenuRefresh:
+        XOR     A
+        LD      (DesktopModal),A
+        JP      DesktopRefreshKey
+
+DesktopModalMouse:
+        LD      A,(DesktopModal)
+        CP      2
+        JP      Z,DesktopDismissModal
+        LD      HL,(MOUSEXPOS)
+        LD      DE,48
+        OR      A
+        SBC     HL,DE
+        JP      C,DesktopDismissModal
+        LD      HL,(MOUSEXPOS)
+        LD      DE,272
+        OR      A
+        SBC     HL,DE
+        JP      NC,DesktopDismissModal
+        LD      A,(MOUSEYPOS)
+        CP      56
+        JP      C,DesktopDismissModal
+        CP      80
+        JP      C,DesktopShowInfo
+        CP      104
+        JR      C,DesktopMenuRefresh
+        JP      DesktopDismissModal
+
+DesktopShowInfo:
+        XOR     A
+        LD      (DesktopModal),A
+        LD      A,(DesktopSelection)
+        LD      B,A
+        LD      A,(DesktopCount)
+        CP      B
+        JR      C,DesktopInfoNoSelection
+        JR      Z,DesktopInfoNoSelection
+        CALL    DesktopVerifySelection
+        JP      C,DesktopActivationStale
+        LD      A,(DesktopSelection)
+        CALL    DesktopItemAddress
+        PUSH    HL
+        LD      DE,OFF_FNAME
+        ADD     HL,DE
+        LD      DE,DesktopNameBuffer
+        LD      B,DESKTOP_NAME_SIZE
+DesktopInfoNameLoop:
+        LD      A,(HL)
+        CP      020H
+        JR      C,DesktopInfoNameSpace
+        CP      07FH
+        JR      C,DesktopInfoNameCopy
+DesktopInfoNameSpace:
+        LD      A,' '
+DesktopInfoNameCopy:
+        LD      (DE),A
+        INC     DE
+        INC     HL
+        DJNZ    DesktopInfoNameLoop
+        CALL    DesktopTrimName
+        POP     HL
+        PUSH    HL
+        LD      DE,OFF_GFILE_TYPE
+        ADD     HL,DE
+        LD      A,(HL)
+        LD      DE,DesktopInfoTypeDigits
+        CALL    DesktopInfoHexByte
+        POP     HL
+        LD      DE,OFF_SIZE+1
+        ADD     HL,DE
+        LD      A,(HL)
+        LD      DE,DesktopInfoSizeDigits
+        CALL    DesktopInfoHexByte
+        DEC     HL
+        LD      A,(HL)
+        CALL    DesktopInfoHexByte
+        LD      HL,DesktopNameBuffer
+        JR      DesktopInfoDraw
+DesktopInfoNoSelection:
+        LD      HL,DesktopNoSelectionText
+DesktopInfoDraw:
+        LD      (DesktopInfoNamePtr),HL
+        LD      A,2
+        LD      (DesktopModal),A
+        CALL    MouseHide
+        CALL    DesktopModalBox
+        LD      HL,(DesktopInfoNamePtr)
+        LD      DE,60
+        LD      A,70
+        CALL    DesktopModalText
+        LD      HL,(DesktopInfoNamePtr)
+        LD      DE,DesktopNoSelectionText
+        OR      A
+        SBC     HL,DE
+        JR      Z,DesktopInfoDrawClose
+        LD      HL,DesktopInfoTypeText
+        LD      DE,60
+        LD      A,92
+        CALL    DesktopModalText
+        LD      HL,DesktopInfoSizeText
+        LD      DE,60
+        LD      A,112
+        CALL    DesktopModalText
+DesktopInfoDrawClose:
+        LD      HL,DesktopInfoCloseText
+        LD      DE,60
+        LD      A,132
+DesktopInfoReady:
+        JP      DesktopModalText
+
+; A = byte, DE = output; preserves HL and advances DE by two.
+DesktopInfoHexByte:
+        PUSH    AF
+        RRCA
+        RRCA
+        RRCA
+        RRCA
+        CALL    DesktopInfoHexDigit
+        POP     AF
+DesktopInfoHexDigit:
+        AND     0FH
+        ADD     A,'0'
+        CP      '9'+1
+        JR      C,DesktopInfoHexStore
+        ADD     A,7
+DesktopInfoHexStore:
+        LD      (DE),A
+        INC     DE
+        RET
+
+DesktopModalBox:
+        LD      B,0
+        CALL    SetPattern
+        LD      HL,48
+        LD      (R3L),HL
+        LD      HL,271
+        LD      (R4L),HL
+        LD      A,50
+        LD      (R2L),A
+        LD      A,145
+        LD      (R2H),A
+        CALL    Rectangle
+        LD      B,0FFH
+        JP      FrameRectangle
+
+; HL = text, DE = x, A = baseline y.
+DesktopModalText:
+        LD      (R0L),HL
+        LD      (R11L),DE
+        LD      (R1H),A
+        JP      PutString
+
+DesktopDismissModal:
+        XOR     A
+        LD      (DesktopModal),A
+        LD      (DesktopClickValid),A
+        CALL    MouseHide
+        JP      DesktopDraw
         ENDIF
 
 DesktopFindSavedSelection:
@@ -1527,7 +1887,39 @@ DesktopInputSelfTestDone:
         RET
         ENDIF
 
+        IFDEF DESKTOP_IMAGE_BUILD
+DesktopTitle:   DB      "MENU [M]",0
+DesktopModal:   DB      0
+DesktopInfoNamePtr: DW  0
+DesktopMenuInfoText: DB "I: FILE INFO",0
+DesktopMenuRefreshText: DB "R: REFRESH DISK",0
+DesktopMenuCancelText: DB "ESC: CANCEL",0
+DesktopNoSelectionText: DB "NO FILE SELECTED",0
+DesktopInfoTypeText: DB "GEOS TYPE: $"
+DesktopInfoTypeDigits: DB "00",0
+DesktopInfoSizeText: DB "SIZE FIELD: $"
+DesktopInfoSizeDigits: DB "0000",0
+DesktopInfoCloseText: DB "ENTER/ESC: CLOSE",0
+DesktopIconReadErrorText: DB "ICON READ ERROR  P/N PAGE  R REFRESH",0
+DesktopIconFallbackText: DB "DEFAULT ICON  P/N PAGE  R REFRESH",0
+DesktopExpectedIconHeader: DB 0,0FFH,3,21,0BFH
+DesktopDefaultIcon:
+        DB      0BFH
+        DB      00H,00H,00H, 01H,0FFH,00H, 01H,01H,80H
+        DB      01H,01H,40H, 01H,01H,20H, 01H,01H,10H
+        DB      01H,01H,0F8H, 01H,00H,08H, 01H,00H,08H
+        DB      01H,7CH,08H, 01H,00H,08H, 01H,7CH,08H
+        DB      01H,00H,08H, 01H,7CH,08H, 01H,00H,08H
+        DB      01H,00H,08H, 01H,00H,08H, 01H,00H,08H
+        DB      01H,0FFH,0F8H, 00H,00H,00H, 00H,00H,00H
+DesktopIconIndex: DB 0
+DesktopIconFallback: DB 0
+DesktopIconError: DB 0
+DesktopIcons: DS DESKTOP_MAX_ITEMS*64
+DesktopIconByteLeft: DB 5,18,31,5,18,31
+        ELSE
 DesktopTitle:   DB      "GEOS DESKTOP",0
+        ENDIF
         IFNDEF DESKTOP_SELFTEST
 DesktopCloseText: DB    "X",0
 DesktopDiskLabel: DB    "GEOS DISK",0

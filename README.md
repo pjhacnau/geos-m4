@@ -141,6 +141,25 @@ the mouse select entries. Before launching, the desktop rereads the directory
 and compares the complete 32-byte entry with the cached selection, refusing
 launch if it changed or disappeared.
 
+File icons come from each file's GEOS information sector. The desktop validates
+the sector link and 24-by-21 literal-bitmap header before caching the icon for
+the current page. Missing, invalid or unreadable headers use a built-in
+document icon; the status line distinguishes a read error from a fallback.
+Refresh reloads the icons. As with directory entries, an unnoticed media swap
+can leave the displayed icon stale until refresh. The demo files use a
+project-created document icon.
+
+With the folder open, press `M` or click `MENU [M]` for the read-only menu.
+Choose `I` for file information or `R` to refresh; `Escape` cancels. `I` also
+opens file information directly. The dialog shows the selected filename, GEOS
+type and raw directory size field (type and size are hexadecimal). The image
+builder records bytes in the size field, whereas original GEOS specifies blocks,
+so its units are not assumed for arbitrary files.
+It revalidates the directory entry before displaying it; an empty selection is
+reported explicitly. Press `Enter` or `Escape`, or click, to close the dialog.
+On the Model 4 keyboard, `Escape` is Shift+Break. These controls are a project
+UI, not a claim of original deskTop compatibility.
+
 BAM validation checks disk geometry, reserved GEOS blocks, the LS-DOS directory
 cylinder, unused track records and invalid high bits. A malformed BAM leaves
 directory browsing available but suppresses the free-block count; this is not
@@ -152,8 +171,9 @@ metadata and entry contents cannot be distinguished automatically.
 * `make diskopentest` - boots copies with valid and invalid GEOS headers and
   checks the disk state and cached metadata.
 * `make desktoppagingtest` - boots disposable images to check paging, selection
-  restoration, folder open/close, live disk refresh, stale-launch refusal,
-  directory errors and BAM validation/free-space reporting.
+  restoration, folder open/close, icon pixels and fallback, live disk refresh,
+  stale-launch refusal, directory errors and BAM validation/free-space
+  reporting.
 * `make filetest` - boots sequential and VLIR fixture files, then checks
   `GetFile`/`LdFile`, header reads and multi-block payload loading.
 * `make selftest` - boots a `DISK_SELFTEST` build in xtrs (see
