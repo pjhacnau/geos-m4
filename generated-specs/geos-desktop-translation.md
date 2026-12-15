@@ -26,6 +26,12 @@ Page icons are loaded from validated 24-by-21 file-header bitmaps; missing,
 malformed or unreadable headers use a built-in document icon and report the
 fallback or read error. The icons are cached until the page is reloaded or the
 disk is refreshed, not automatically updated on an undetected media swap.
+Opening a type-zero sequential entry invokes a read-only plain-text viewer.
+It interprets the directory size as a byte count and accepts at most one
+254-byte block with a zero link. It is for the project demo files, not a
+general GEOS document decoder; invalid format, size and read errors are
+reported. Contents are cached until close. `N`/`P` page, and Enter or Escape
+closes the viewer.
 These controls are a project-specific prototype, not verified original
 deskTop behavior. File management, multi-drive support and verified
 original-version compatibility remain unimplemented.

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Exercise the paired desktop's load, application return and recovery."""
 
-import shutil
 import binascii
+import os
+import pty
+import shutil
 import subprocess
 import sys
 import tempfile
+import tty
 from pathlib import Path
 
 import run_selftest
@@ -71,9 +74,11 @@ def boot(image, case):
             if case != "long":
                 dmk.lwrite(data_track - 1, data_sector, first)
         disk.write_bytes(dmk.image)
+        master, slave = pty.openpty()
+        tty.setraw(slave)
         proc = subprocess.Popen(
             [str(XTRS), "-model", "4", "-microlabs", "-romfile3", str(ROM),
-             "-diskdir", work, "-debug"], stdin=subprocess.PIPE,
+             "-diskdir", work, "-serial", os.ttyname(slave), "-debug"], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
         def send(command):
@@ -106,7 +111,16 @@ def boot(image, case):
                 output = read_until(proc, "Stopped at", 240)
             if f"stopped at {target}" not in output.lower():
                 stage = dump(proc, send, symbol("DesktopLoadTestStage"), 1)[0]
-                raise RuntimeError(f"{case}: unexpected stop, stage={stage}: {output[-400:]}")
+                details = ""
+                if case == "lifecycle":
+                    names = ("DesktopSelection", "DesktopError", "DesktopErrorKind",
+                             "DesktopPendingError", "DesktopRestoreSelection")
+                    details = ", ".join(f"{name}={dump(proc, send, symbol(name), 1)[0]}"
+                                        for name in names)
+                send("dump")
+                registers = read_until(proc, "(zbx)", 20)
+                raise RuntimeError(f"{case}: unexpected stop, stage={stage}: "
+                                   f"{details}\n{output[-400:]}\n{registers}")
             send("dump")
             registers = read_until(proc, "(zbx)", 20)
             if case == "lifecycle":
@@ -134,6 +148,8 @@ def boot(image, case):
             if proc.poll() is None:
                 send("quit")
                 proc.wait(timeout=20)
+            os.close(master)
+            os.close(slave)
 
 
 def main():

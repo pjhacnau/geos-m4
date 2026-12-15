@@ -33,6 +33,13 @@ DesktopEntry:
         XOR     A
         LD      (DesktopWindowOpen),A
         ENDIF
+        IFDEF DESKTOP_SELFTEST
+        CALL    DesktopLoadItems
+        XOR     A
+        LD      (DesktopSelection),A
+        ELSE
+        CALL    DesktopRefreshDisk
+        ENDIF
         IFDEF DESKTOP_IMAGE_BUILD
         LD      A,(DesktopPendingError)
         OR      A
@@ -44,13 +51,6 @@ DesktopEntry:
         XOR     A
         LD      (DesktopPendingError),A
 DesktopNoPendingError:
-        ENDIF
-        IFDEF DESKTOP_SELFTEST
-        CALL    DesktopLoadItems
-        XOR     A
-        LD      (DesktopSelection),A
-        ELSE
-        CALL    DesktopRefreshDisk
         ENDIF
         XOR     A
         LD      (DesktopRestoreSelection),A
@@ -1293,12 +1293,16 @@ DesktopActivate:
         CALL    DesktopVerifySelection
         JR      C,DesktopActivationStale
         ENDIF
-        LD      A,B
+        LD      A,(DesktopSelection)
         CALL    DesktopItemAddress
         LD      (R9L),HL
         LD      DE,OFF_GFILE_TYPE
         ADD     HL,DE
         LD      A,(HL)
+        IFDEF DESKTOP_IMAGE_BUILD
+        OR      A
+        JP      Z,DesktopViewFile
+        ENDIF
         CP      FILETYPE_DESK_ACC
         JR      Z,DesktopActivateAccessory
         CP      FILETYPE_APPLICATION
@@ -1366,6 +1370,10 @@ DesktopActivationStale:
         JP      DesktopDraw
 
 DesktopVerifySelection:
+        LD      HL,DesktopSavedName
+        LD      DE,DesktopPriorSavedName
+        LD      BC,DESKTOP_NAME_SIZE
+        LDIR
         LD      A,(DesktopSelection)
         CALL    DesktopItemAddress
         LD      DE,DesktopLaunchEntry
@@ -1378,6 +1386,10 @@ DesktopVerifySelection:
         LD      A,1
         LD      (DesktopRestoreSelection),A
         CALL    DesktopRefreshDisk
+        LD      HL,DesktopPriorSavedName
+        LD      DE,DesktopSavedName
+        LD      BC,DESKTOP_NAME_SIZE
+        LDIR
         LD      A,(DesktopDiskError)
         OR      A
         JR      NZ,DesktopVerifyFailed
@@ -1432,6 +1444,8 @@ DesktopModalKey:
         CP      01BH
         JP      Z,DesktopDismissModal
         LD      A,(DesktopModal)
+        CP      3
+        JP      Z,DesktopViewerKey
         CP      2
         JR      NZ,DesktopMenuKey
         LD      A,(KEYDATA)
@@ -1457,6 +1471,8 @@ DesktopMenuRefresh:
 
 DesktopModalMouse:
         LD      A,(DesktopModal)
+        CP      3
+        RET     Z
         CP      2
         JP      Z,DesktopDismissModal
         LD      HL,(MOUSEXPOS)
@@ -1494,22 +1510,7 @@ DesktopShowInfo:
         PUSH    HL
         LD      DE,OFF_FNAME
         ADD     HL,DE
-        LD      DE,DesktopNameBuffer
-        LD      B,DESKTOP_NAME_SIZE
-DesktopInfoNameLoop:
-        LD      A,(HL)
-        CP      020H
-        JR      C,DesktopInfoNameSpace
-        CP      07FH
-        JR      C,DesktopInfoNameCopy
-DesktopInfoNameSpace:
-        LD      A,' '
-DesktopInfoNameCopy:
-        LD      (DE),A
-        INC     DE
-        INC     HL
-        DJNZ    DesktopInfoNameLoop
-        CALL    DesktopTrimName
+        CALL    DesktopCopyName
         POP     HL
         PUSH    HL
         LD      DE,OFF_GFILE_TYPE
@@ -1560,6 +1561,25 @@ DesktopInfoDrawClose:
 DesktopInfoReady:
         JP      DesktopModalText
 
+; HL = padded directory name.
+DesktopCopyName:
+        LD      DE,DesktopNameBuffer
+        LD      B,DESKTOP_NAME_SIZE
+DesktopInfoNameLoop:
+        LD      A,(HL)
+        CP      020H
+        JR      C,DesktopInfoNameSpace
+        CP      07FH
+        JR      C,DesktopInfoNameCopy
+DesktopInfoNameSpace:
+        LD      A,' '
+DesktopInfoNameCopy:
+        LD      (DE),A
+        INC     DE
+        INC     HL
+        DJNZ    DesktopInfoNameLoop
+        JP      DesktopTrimName
+
 ; A = byte, DE = output; preserves HL and advances DE by two.
 DesktopInfoHexByte:
         PUSH    AF
@@ -1578,6 +1598,253 @@ DesktopInfoHexDigit:
 DesktopInfoHexStore:
         LD      (DE),A
         INC     DE
+        RET
+
+; Type-zero sequential files use this project's byte-count convention.
+; A single block bounds both the read and the viewer's page index.
+DesktopViewFile:
+        LD      HL,(R9L)
+        LD      DE,OFF_FNAME
+        ADD     HL,DE
+        CALL    DesktopCopyName
+        LD      HL,(R9L)
+        LD      DE,OFF_GSTRUC_TYPE
+        ADD     HL,DE
+        LD      A,(HL)
+        OR      A
+        JR      NZ,DesktopViewerFormat
+        LD      HL,(R9L)
+        LD      DE,OFF_SIZE
+        ADD     HL,DE
+        LD      A,(HL)
+        LD      (DesktopViewerLength),A
+        INC     HL
+        LD      A,(HL)
+        OR      A
+        JR      NZ,DesktopViewerTooLarge
+        LD      A,(DesktopViewerLength)
+        CP      255
+        JR      Z,DesktopViewerTooLarge
+        OR      A
+        JR      Z,DesktopViewerLoaded
+        LD      HL,(R9L)
+        INC     HL
+        LD      E,(HL)
+        INC     HL
+        LD      D,(HL)
+        LD      (R1L),DE
+        LD      HL,FS_BLOCK
+        LD      (R4L),HL
+        CALL    ReadBlock
+        JR      C,DesktopViewerReadError
+        LD      HL,(FS_BLOCK)
+        LD      A,H
+        OR      L
+        JR      NZ,DesktopViewerFormat
+        LD      HL,FS_BLOCK+2
+        LD      DE,DesktopViewerData
+        LD      A,(DesktopViewerLength)
+        LD      C,A
+        LD      B,0
+        LDIR
+DesktopViewerLoaded:
+        XOR     A
+        LD      (DesktopViewerPage),A
+        LD      (DesktopViewerOffsets),A
+        LD      A,3
+        LD      (DesktopModal),A
+        JP      DesktopViewerDraw
+DesktopViewerFormat:
+        LD      HL,DesktopViewerFormatText
+        JR      DesktopViewerError
+DesktopViewerTooLarge:
+        LD      HL,DesktopViewerLargeText
+        JR      DesktopViewerError
+DesktopViewerReadError:
+        LD      (GEOS_ERROR_CODE),A
+        LD      DE,DesktopViewerErrorDigits
+        CALL    DesktopInfoHexByte
+        LD      HL,DesktopViewerErrorText
+DesktopViewerError:
+        LD      (DesktopInfoNamePtr),HL
+        LD      A,2
+        LD      (DesktopModal),A
+        CALL    MouseHide
+        CALL    DesktopModalBox
+        LD      HL,(DesktopInfoNamePtr)
+        LD      DE,60
+        LD      A,80
+        CALL    DesktopModalText
+        LD      HL,DesktopInfoCloseText
+        LD      DE,60
+        LD      A,132
+        JP      DesktopModalText
+
+DesktopViewerKey:
+        LD      A,(KEYDATA)
+        CP      00DH
+        JP      Z,DesktopDismissModal
+        CP      'N'
+        JR      Z,DesktopViewerNext
+        CP      'n'
+        JR      Z,DesktopViewerNext
+        CP      'P'
+        JR      Z,DesktopViewerPrevious
+        CP      'p'
+        RET     NZ
+DesktopViewerPrevious:
+        LD      A,(DesktopViewerPage)
+        OR      A
+        RET     Z
+        DEC     A
+        LD      (DesktopViewerPage),A
+        JP      DesktopViewerDraw
+DesktopViewerNext:
+        LD      A,(DesktopViewerNextOffset)
+        LD      B,A
+        LD      A,(DesktopViewerLength)
+        CP      B
+        RET     Z
+        LD      A,(DesktopViewerPage)
+        INC     A
+        LD      (DesktopViewerPage),A
+        LD      E,A
+        LD      D,0
+        LD      HL,DesktopViewerOffsets
+        ADD     HL,DE
+        LD      (HL),B
+        JP      DesktopViewerDraw
+
+DesktopViewerDraw:
+        CALL    MouseHide
+        LD      B,0
+        CALL    SetPattern
+        LD      HL,8
+        LD      (R3L),HL
+        LD      HL,311
+        LD      (R4L),HL
+        LD      A,8
+        LD      (R2L),A
+        LD      A,190
+        LD      (R2H),A
+        CALL    Rectangle
+        LD      B,0FFH
+        CALL    FrameRectangle
+        LD      HL,DesktopViewerTitle
+        LD      DE,20
+        LD      A,24
+        CALL    DesktopModalText
+        LD      HL,DesktopNameBuffer
+        LD      DE,150
+        LD      A,24
+        CALL    DesktopModalText
+        LD      HL,DesktopViewerHelp
+        LD      DE,20
+        LD      A,180
+        CALL    DesktopModalText
+        LD      A,(DesktopViewerPage)
+        LD      E,A
+        LD      D,0
+        LD      HL,DesktopViewerOffsets
+        ADD     HL,DE
+        LD      A,(HL)
+        LD      (DesktopViewerNextOffset),A
+        LD      A,6
+        LD      (DesktopViewerRows),A
+        LD      A,45
+        LD      (DesktopViewerBaseline),A
+DesktopViewerRow:
+        LD      HL,DesktopViewerLine
+        LD      (DesktopViewerLinePtr),HL
+        LD      A,28
+        LD      (DesktopViewerColumns),A
+DesktopViewerChar:
+        LD      A,(DesktopViewerNextOffset)
+        LD      B,A
+        LD      A,(DesktopViewerLength)
+        CP      B
+        JR      Z,DesktopViewerEndRow
+        LD      E,B
+        LD      D,0
+        LD      HL,DesktopViewerData
+        ADD     HL,DE
+        LD      A,(HL)
+        LD      C,A
+        LD      A,B
+        INC     A
+        LD      (DesktopViewerNextOffset),A
+        LD      A,C
+        CP      13
+        JR      Z,DesktopViewerCR
+        CP      10
+        JR      Z,DesktopViewerEndRow
+        CP      32
+        JR      C,DesktopViewerReplace
+        CP      127
+        JR      C,DesktopViewerStore
+DesktopViewerReplace:
+        LD      A,'.'
+DesktopViewerStore:
+        LD      HL,(DesktopViewerLinePtr)
+        LD      (HL),A
+        INC     HL
+        LD      (DesktopViewerLinePtr),HL
+        LD      HL,DesktopViewerColumns
+        DEC     (HL)
+        JR      NZ,DesktopViewerChar
+        LD      A,(DesktopViewerNextOffset)
+        LD      B,A
+        LD      A,(DesktopViewerLength)
+        CP      B
+        JR      Z,DesktopViewerEndRow
+        LD      E,B
+        LD      D,0
+        LD      HL,DesktopViewerData
+        ADD     HL,DE
+        LD      A,(HL)
+        CP      13
+        JR      Z,DesktopViewerWrapCR
+        CP      10
+        JR      NZ,DesktopViewerEndRow
+        LD      A,B
+        INC     A
+        LD      (DesktopViewerNextOffset),A
+        JR      DesktopViewerEndRow
+DesktopViewerWrapCR:
+        LD      A,B
+        INC     A
+        LD      (DesktopViewerNextOffset),A
+        JR      DesktopViewerCR
+DesktopViewerCR:
+        LD      A,(DesktopViewerNextOffset)
+        LD      B,A
+        LD      A,(DesktopViewerLength)
+        CP      B
+        JR      Z,DesktopViewerEndRow
+        LD      E,B
+        LD      D,0
+        LD      HL,DesktopViewerData
+        ADD     HL,DE
+        LD      A,(HL)
+        CP      10
+        JR      NZ,DesktopViewerEndRow
+        LD      A,B
+        INC     A
+        LD      (DesktopViewerNextOffset),A
+DesktopViewerEndRow:
+        LD      HL,(DesktopViewerLinePtr)
+        LD      (HL),0
+        LD      HL,DesktopViewerLine
+        LD      DE,20
+        LD      A,(DesktopViewerBaseline)
+        CALL    DesktopModalText
+        LD      A,(DesktopViewerBaseline)
+        ADD     A,20
+        LD      (DesktopViewerBaseline),A
+        LD      HL,DesktopViewerRows
+        DEC     (HL)
+        JP      NZ,DesktopViewerRow
+DesktopViewerReady:
         RET
 
 DesktopModalBox:
@@ -1900,6 +2167,22 @@ DesktopInfoTypeDigits: DB "00",0
 DesktopInfoSizeText: DB "SIZE FIELD: $"
 DesktopInfoSizeDigits: DB "0000",0
 DesktopInfoCloseText: DB "ENTER/ESC: CLOSE",0
+DesktopViewerTitle: DB "PLAIN TEXT VIEW",0
+DesktopViewerHelp: DB "P/N: PAGE  ENTER/ESC: CLOSE",0
+DesktopViewerFormatText: DB "UNSUPPORTED FORMAT",0
+DesktopViewerLargeText: DB "MAXIMUM 254 BYTES",0
+DesktopViewerErrorText: DB "READ ERROR: $"
+DesktopViewerErrorDigits: DB "00",0
+DesktopViewerLength: DB 0
+DesktopViewerPage: DB 0
+DesktopViewerNextOffset: DB 0
+DesktopViewerRows: DB 0
+DesktopViewerColumns: DB 0
+DesktopViewerBaseline: DB 0
+DesktopViewerLinePtr: DW 0
+DesktopViewerOffsets: DS 43
+DesktopViewerLine: DS 29
+DesktopViewerData: DS 254
 DesktopIconReadErrorText: DB "ICON READ ERROR  P/N PAGE  R REFRESH",0
 DesktopIconFallbackText: DB "DEFAULT ICON  P/N PAGE  R REFRESH",0
 DesktopExpectedIconHeader: DB 0,0FFH,3,21,0BFH
@@ -1939,6 +2222,7 @@ DesktopBamBytes: DS      5
         ENDIF
         IFDEF DESKTOP_IMAGE_BUILD
 DesktopLaunchEntry: DS   FS_ENTRY_SIZE
+DesktopPriorSavedName: DS DESKTOP_NAME_SIZE
         ENDIF
         ENDIF
 DesktopEmptyText:

@@ -149,6 +149,16 @@ Refresh reloads the icons. As with directory entries, an unnoticed media swap
 can leave the displayed icon stale until refresh. The demo files use a
 project-created document icon.
 
+Open a type-zero sequential file with `Enter` or a double-click to view it as
+plain text. The built-in viewer uses this project's byte-count size field and
+supports at most 254 bytes in one block; it is intended for the demo files,
+not GEOS documents or arbitrary Commodore disk formats. Unsupported lengths
+and chains, and disk read errors, are reported. Non-printable bytes are shown
+as dots; CR and LF start new lines. Use `N`/`P` for viewer pages and `Enter`
+or `Escape` to close it. The displayed bytes are cached until the viewer is
+closed; as with launch, entry revalidation cannot detect every media swap.
+In xtrs, use `Shift+Esc` for `Escape`.
+
 With the folder open, press `M` or click `MENU [M]` for the read-only menu.
 Choose `I` for file information or `R` to refresh; `Escape` cancels. `I` also
 opens file information directly. The dialog shows the selected filename, GEOS
@@ -174,11 +184,25 @@ metadata and entry contents cannot be distinguished automatically.
   restoration, folder open/close, icon pixels and fallback, live disk refresh,
   stale-launch refusal, directory errors and BAM validation/free-space
   reporting.
+* `make viewertest` - checks the demo files, viewer paging, error handling and
+  stale-entry refusal in xtrs.
+* `make utiltest` - boots a `UTIL_SELFTEST` image and checks the memory,
+  math and `PutDecimal` services through the `CALL $0040` gate.
 * `make filetest` - boots sequential and VLIR fixture files, then checks
   `GetFile`/`LdFile`, header reads and multi-block payload loading.
 * `make selftest` - boots a `DISK_SELFTEST` build in xtrs (see
   `.github/skills/xtrs-debugging`) and verifies a write/read round trip.
   Override the emulator with `XTRS=` and `XTRS_ROM=`.
+
+`src/kernel/util.asm` implements services 77-88: `MoveData`, `FillRam`,
+`i_MoveData`, `i_FillRam`, `BBMult`, `BMult`, `DMult`, `Ddiv`, `Ddec`,
+`DShiftRight`, `PutDecimal` and `CallRoutine`. The math calls take zero-page
+addresses in B (X) and C (Y); `DShiftRight`'s count is the value in C.
+Because the gate consumes A, `PutDecimal`'s control byte is passed in B and
+`CallRoutine`'s vector in BC. `Ddiv` leaves the remainder in R8 and returns
+quotient `$FFFF` for a zero divisor. The utilities are only in the production
+(loadable-desktop) kernel; the legacy in-kernel-desktop test builds have no
+room and use the 77-service table.
 
 `src/kernel/filesystem.asm` implements `GetFile` (service 70) and `LdFile`
 (service 71). `GetFile` searches the 16-byte padded name at `R6`; `LdFile`

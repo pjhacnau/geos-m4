@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Exercise production desktop paging, refresh safety and directory errors."""
 
+import os
+import pty
 import shutil
 import subprocess
 import sys
 import tempfile
+import tty
 from pathlib import Path
 
 from dmk import Dmk
@@ -65,9 +68,11 @@ def boot(image, case):
         disk = Path(work) / "disk4-0"
         shutil.copyfile(image, disk)
         expected_free = fixture(disk, case)
+        master, slave = pty.openpty()
+        tty.setraw(slave)
         proc = subprocess.Popen(
             [str(XTRS), "-model", "4", "-microlabs", "-romfile3", str(ROM),
-             "-diskdir", work, "-debug"], stdin=subprocess.PIPE,
+             "-diskdir", work, "-serial", os.ttyname(slave), "-debug"], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
         def send(command):
@@ -347,8 +352,9 @@ def boot(image, case):
             send("assign 8504 = 0d")
             send(f"assign $pc = {symbol('DesktopKeyHandler')}")
             stop_at("DesktopActivationStale")
-            if (byte("DesktopMediaChanged"), dump(proc, send, "84d3", 1)[0]) != (1, 0):
-                raise RuntimeError("changed selected entry was not refused before launch")
+            stale_state = byte("DesktopMediaChanged"), dump(proc, send, "84d3", 1)[0]
+            if stale_state != (1, 0):
+                raise RuntimeError(f"changed entry was not refused before launch: {stale_state}")
             dmk = Dmk(disk.read_bytes())
             header = bytearray(dmk.lread(1, 0))
             header[0xAD] ^= 1
@@ -365,6 +371,8 @@ def boot(image, case):
             if proc.poll() is None:
                 send("quit")
                 proc.wait(timeout=20)
+            os.close(master)
+            os.close(slave)
 
 
 def main():

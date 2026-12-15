@@ -162,6 +162,10 @@ InitWorkspace:
 
 GEOSResetHandle:
         CALL    FirstInit
+        IFDEF UTIL_SELFTEST
+        CALL    UtilSelfTest
+        JP      UtilTestDone
+        ELSE
         IFDEF MSE_SELFTEST
         JP      MainLoop
         ELSE
@@ -174,6 +178,7 @@ GEOSResetHandle:
         JP      EnterDesktop
         ELSE
         JP      DesktopEntry
+        ENDIF
         ENDIF
         ENDIF
         ENDIF
@@ -281,6 +286,20 @@ ServiceTable:
         DW      LdApplic
         DW      StartAppl
         DW      EnterDesktop
+        IFDEF DESKTOP_IMAGE_BUILD
+        DW      MoveData
+        DW      FillRam
+        DW      i_MoveData
+        DW      i_FillRam
+        DW      BBMult
+        DW      BMult
+        DW      DMult
+        DW      Ddiv
+        DW      Ddec
+        DW      DShiftRight
+        DW      PutDecimal
+        DW      CallRoutine
+        ENDIF
 
 SetNewMode:
         CALL    InitGraphics
@@ -400,6 +419,12 @@ AppCheckBad:
         INCLUDE "screen.asm"
         INCLUDE "bitmap.asm"
         INCLUDE "sprites.asm"
+        IFDEF DESKTOP_IMAGE_BUILD
+        INCLUDE "util.asm"
+        IFDEF UTIL_SELFTEST
+        INCLUDE "util_test.asm"
+        ENDIF
+        ENDIF
 KernelEnd:
         IF KernelEnd > KERNEL_LIMIT+1
         ERROR   kernel image overlaps RAM_PAGEMAP
